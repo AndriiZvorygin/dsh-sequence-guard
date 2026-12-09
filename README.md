@@ -51,10 +51,20 @@ Every field is optional; these are the defaults.
     windowSize: 30        # recent calls tracked per repeat key
     repeatThreshold: 3    # corrections at +1, restart at +3
     maxPolls: 80          # declared [poll] repeats before one notice
+    pattern:
+      enabled: true       # detect calls differing only in their numbers
+      minRepeat: 12       # such calls before the ladder starts
+    selfReport:
+      enabled: true       # steer when the agent says it is looping
     summarizer:
       # provider / model   route the summary to a subagent; omit to build it locally
       timeoutMs: 60000     # deadline before falling back to the built-in summary
 ```
+
+`pattern.minRepeat` counts across the whole turn rather than the sliding window, because a counter
+incremented hundreds of times never has that many calls in view at once. The result-variance test is
+what keeps legitimate batch work from tripping it; raise `minRepeat` if you see false positives on
+long runs of similar commands.
 
 The restart summary is built locally by default — no model call, no cost. Naming a `provider` and
 `model` routes it to a subagent instead; the child inherits the parent's route when none is named,
@@ -98,9 +108,23 @@ write`) across four or more full cycles is detected as tool-cycling.
 These weaker patterns only steer once rather than restarting a turn, because they also occur in
 legitimate exploration — reading and editing files in sequence is normal work.
 
+**Calls that differ only in numbers.** `echo "count: 47"` then `echo "count: 48"` and so on are the
+same call as far as a loop is concerned, even though no two are byte-identical. Digits collapse to a
+placeholder and the pattern is counted across the whole turn.
+
+Because naive digit-normalization also matches legitimate batch work — fetching fifty different
+credentials looks identical once values become `#` — a pattern only counts when its *results* are
+alike too. Many distinct results means real variety; one result, or results trivially derived from the
+call itself, means nothing is being learned.
+
+**An agent that says it is looping.** When the assistant's text or reasoning admits to being stuck,
+going in circles, or repeating itself, the guard steers immediately rather than waiting for the call
+counter to reach its threshold. One nudge per turn.
+
 **What it does not catch:** an agent doing the same *kind* of work with genuinely varying parameters —
-checking grounding for word after word, or incrementing a counter. Every call is unique and no fixed
-cycle exists, so nothing fires. That is a semantic-similarity problem, not a sequence one.
+checking grounding for word after word, where each check is a different word and returns different
+content. Every call is unique, no fixed cycle exists, and the results legitimately differ. That is a
+semantic-similarity problem, not a sequence one.
 
 **`description` is part of the key.** Where a tool requires a description (bash does), two calls cannot
 be byte-identical with different descriptions, so varying the description evades exact-repeat
@@ -117,10 +141,11 @@ Tests run against the live plugin source with a stubbed LLM import:
 npm test
 ```
 
-34 assertions cover the escalation ladder, repeating-sequence and tool-cycling detection, inbox
-preservation on cancel, registry caller resolution, settle ordering before the recovery append,
-`[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks, and stall-info
-surfacing. One test documents the semantic-similarity boundary explicitly.
+40 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
+detection, inbox preservation on cancel, registry caller resolution, settle ordering before the
+recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks,
+stall-info surfacing, and the self-reported-loop nudge. One test documents the semantic-similarity
+boundary explicitly.
 
 To force a real loop end to end, run it in a throwaway profile rather than a live session — the
 guard's restart would cancel your own turn.

@@ -24,7 +24,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function makeAgent(id) {
   const agent = {
     id,
-    session: { header: { origin: 'root' }, isOwnSeq: () => false, log: [] },
+    session: { id, header: { origin: 'root' }, isOwnSeq: () => false, log: [] },
     phase: { kind: 'working' },
     steered: [], cancelled: [], followups: [],
     steer(msg) { this.steered.push(msg); },
@@ -44,7 +44,9 @@ function makeCtx({ agents, subagents, summarizer }) {
   const ctx = {
     logger: { warn: (t) => warns.push(t) },
     systemPrompt: { section() {} },
-    on(ev, fn) { (listeners[ev] ??= []).push(fn); },
+    on(ev, fn, opts) { (listeners[ev] ??= []).push({ fn, opts }); },
+    /** Captured llm/stream listeners, for tests that drive the waterfall. */
+    streamHandlers: [],
     inject(_deps, fn) { fn({ systemPrompt: { section() {} } }); },
     tools: { guard() {} },
     get(name) {
@@ -53,8 +55,16 @@ function makeCtx({ agents, subagents, summarizer }) {
       return undefined;
     },
   };
-  const emit = (agent, exec, result) => (listeners['tools/result'] ?? []).forEach((fn) => fn({ agent, ...exec }, result));
-  return { ctx, emit, warns };
+  const emit = (agent, exec, result) => (listeners['tools/result'] ?? []).forEach((entry) => entry.fn({ agent, ...exec }, result));
+  /** Run the llm/stream waterfall for a session id. */
+  const stream = (sessionId, produce) => {
+    for (const entry of listeners['llm/stream'] ?? []) {
+      const out = entry.fn({ sessionId }, produce);
+      if (out && typeof out[Symbol.asyncIterator] === 'function') return out;
+    }
+    return undefined;
+  };
+  return { ctx, emit, warns, stream, listeners };
 }
 
 /** A subagents stub that enforces the live-caller rule. */
@@ -339,6 +349,68 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   await sleep(60);
   ok('varying: no fixed cycle is flagged (known boundary)',
     !warns.some((w) => w.includes('cycle-repeat') || w.includes('tool-cycling')), warns.join(' | '));
+}
+
+// 15. Calls differing only in numbers are caught (the 300-call shape).
+{
+  const agent = makeAgent('numeric');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, pattern: { enabled: true, minRepeat: 12 }, summarizer: { enabled: false } });
+  // An incrementing counter whose result is always the same text: nothing learned.
+  for (let i = 1; i <= 40; i++) {
+    emit(agent, { name: 'bash', arguments: { command: `echo "Tool calls: ${i}"`, description: 'Count tool calls' } },
+      { text: 'done' });
+  }
+  await sleep(80);
+  ok('numeric: a number-varying repeat is detected', warns.some((w) => w.includes('number-varying')), warns.join(' | ').slice(0, 200));
+  ok('numeric: escalates once rather than on every call',
+    warns.filter((w) => w.includes('number-varying')).length <= 3,
+    `${warns.filter((w) => w.includes('number-varying')).length} journal lines`);
+}
+
+// 16. Legitimate batch work with varied results is NOT flagged.
+{
+  const agent = makeAgent('batch');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, pattern: { enabled: true, minRepeat: 12 }, summarizer: { enabled: false } });
+  // Same shape as the loop, but every result differs: real work being learned.
+  for (let i = 0; i < 20; i++) {
+    emit(agent, { name: 'bash', arguments: { command: `fetch credential ${i}`, description: 'Fetch a credential' } },
+      { text: `credential ${i} resolved to a distinct secret value ${'x'.repeat(i + 5)}` });
+  }
+  await sleep(80);
+  ok('batch: varied results are not treated as a loop',
+    !warns.some((w) => w.includes('number-varying')), warns.join(' | ').slice(0, 200));
+}
+
+// 17. An agent admitting it is looping gets steered immediately.
+{
+  const agent = makeAgent('admit');
+  const agents = { get: (id) => (id === 'agent-admit' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns, stream, listeners } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, selfReport: { enabled: true }, summarizer: { enabled: false } });
+
+  ok('self-report: an llm/stream listener is registered', (listeners['llm/stream'] ?? []).length > 0);
+
+  // The guard resolves the agent from the session id; register it in the record
+  // first by emitting a tool result, then drive a stream that admits looping.
+  emit(agent, { name: 'bash', arguments: { command: 'ls', description: 'list' } }, { text: 'ok' });
+
+  async function* chunks() {
+    yield { type: 'text-delta', text: "I'm stuck in a loop. " };
+    yield { type: 'finish', reason: { kind: 'completed' } };
+  }
+  const out = stream('agent-admit', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+  if (out) for await (const _ of out) { /* drain */ }
+  await sleep(40);
+
+  ok('self-report: the admission is journaled', warns.some((w) => w.includes('self-reported loop')), warns.join(' | ').slice(0, 200));
+  ok('self-report: the agent is steered', agent.steered.length > 0, `steered ${agent.steered.length}`);
 }
 
 console.log(results.join('\n'));

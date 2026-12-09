@@ -9,6 +9,20 @@
         windowSize: 30
         repeatThreshold: 3
         maxPolls: 80
+        # Calls that differ only in their numbers (`echo "count: 47"`, then 48,
+        # then 49) are the same call as far as a loop is concerned. Digits collapse
+        # to a placeholder and the pattern is counted across the whole turn, since
+        # a long counter never fits in the sliding window. A pattern only counts
+        # when its results are alike too — many distinct results means legitimate
+        # batch work, one result means nothing is being learned.
+        pattern:
+          enabled: true
+          minRepeat: 12
+        # When the assistant's text or reasoning admits to being stuck, going in
+        # circles, or repeating itself, steer immediately instead of waiting for
+        # the call counter. One nudge per turn.
+        selfReport:
+          enabled: true
         # The restart summary is written by a subagent started in the looping
         # session (a child of the live caller). By default the child inherits the
         # parent's LLM route, which needs no extra authorization. Optional:

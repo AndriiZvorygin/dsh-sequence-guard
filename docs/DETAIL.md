@@ -104,12 +104,28 @@ These weaker patterns steer once instead of restarting, because they also occur 
 exploration: reading and editing files in sequence is normal work, and a false restart would be worse
 than a missed nudge.
 
+**Calls differing only in numbers.** `echo "count: 47"` then 48 then 49 are the same call as far as a
+loop is concerned. Digits collapse to `#`, whitespace collapses, and the pattern is counted across the
+whole turn rather than the sliding window — a counter incremented hundreds of times never has that
+many calls in view at once.
+
+Naive digit-normalization also matches legitimate batch work: fetching fifty different credentials
+looks identical once the values become `#`. So a pattern only counts when its *results* are alike too.
+Many distinct results means real variety; one result, or results trivially derived from the call
+itself, means nothing is being learned.
+
+**An agent admitting it is looping.** The assistant's text and reasoning are watched for phrases like
+"I'm stuck", "caught in a loop", or "going in circles". On a match the guard steers once per turn
+rather than waiting for the call counter to reach its threshold. Reasoning is included because a model
+with thinking on often notices the repetition there first; models that emit no reasoning simply never
+match on it.
+
 ## Limitations
 
 - **Semantic similarity is out of scope.** An agent doing the same *kind* of work with genuinely
-  varying parameters — checking grounding for word after word, or incrementing a counter — is not
-  detected. Every call is unique and no fixed cycle exists, so nothing fires. That is a similarity
-  problem, not a sequence one.
+  varying parameters — checking grounding for word after word, where each check uses a different word
+  and returns different content — is not detected. Every call is unique, no fixed cycle exists, and the
+  results legitimately differ. That is a similarity problem, not a sequence one.
 - **`description` is part of the key.** For tools where the description is required (bash, for
   instance), two calls cannot be byte-identical with different descriptions, so an agent that
   varies its description evades exact-repeat detection.
