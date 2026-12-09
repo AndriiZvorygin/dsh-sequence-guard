@@ -286,6 +286,61 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
     textOf(agent.followups[0]).includes('already answers that'), textOf(agent.followups[0]).slice(0, 300));
 }
 
+// 12. A repeating SEQUENCE of different calls is caught (cycle-repeat).
+{
+  const agent = makeAgent('agent-cycle');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+  // Four distinct calls cycling five times: no single call ever repeats.
+  const cycle = [
+    { name: 'read', arguments: { file: 'a.rs' } },
+    { name: 'write', arguments: { file: 'a.rs' } },
+    { name: 'read', arguments: { file: 'b.rs' } },
+    { name: 'write', arguments: { file: 'b.rs' } },
+  ];
+  for (let round = 0; round < 5; round++) for (const c of cycle) emit(agent, c, { text: 'ok' });
+  await sleep(60);
+  ok('cycle: a repeating sequence is detected', warns.some((w) => w.includes('cycle-repeat')), warns.join(' | '));
+  ok('cycle: every individual call was unique',
+    new Set(cycle.map((c) => c.name + JSON.stringify(c.arguments))).size === 4);
+  ok('cycle: steers rather than restarting the turn',
+    agent.steered.length > 0 && agent.cancelled.length === 0,
+    `steered ${agent.steered.length}, cancelled ${agent.cancelled.length}`);
+}
+
+// 13. Rotating tool names in a fixed pattern are caught (tool-cycling).
+{
+  const agent = makeAgent('cycling');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+  // read/write alternate with distinct args across many cycles.
+  for (let i = 0; i < 12; i++) {
+    emit(agent, { name: i % 2 ? 'write' : 'read', arguments: { file: `f${i}.rs` } }, { text: 'ok' });
+  }
+  await sleep(60);
+  ok('cycling: rotating tool names are detected', warns.some((w) => w.includes('tool-cycling')), warns.join(' | '));
+}
+
+// 14. Genuinely varying work is NOT flagged — documents the known boundary.
+{
+  const agent = makeAgent('varying');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+  // Every call distinct, no fixed cycle: the semantic-similarity blind spot.
+  for (let i = 0; i < 12; i++) {
+    emit(agent, { name: 'bash', arguments: { command: `check grounding for word ${i}` } }, { text: 'ok' });
+  }
+  await sleep(60);
+  ok('varying: no fixed cycle is flagged (known boundary)',
+    !warns.some((w) => w.includes('cycle-repeat') || w.includes('tool-cycling')), warns.join(' | '));
+}
+
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

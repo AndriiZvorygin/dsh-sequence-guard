@@ -90,14 +90,29 @@ throughput-bound.
 
 All fields are optional. The defaults above are what ships.
 
+## What it detects
+
+**Exact repeats.** Keyed on tool name plus arguments. Four identical calls in a row trigger a
+correction; six restart the turn.
+
+**Repeating sequences.** A cycle of two to five *different* calls recurring inside the tracking window
+is caught as `cycle-repeat` — `read a, write a, read b, write b` over and over fires even though no
+single call ever repeats identically. Tool names rotating in a fixed pattern across four or more full
+cycles is caught separately as `tool-cycling`.
+
+These weaker patterns steer once instead of restarting, because they also occur in legitimate
+exploration: reading and editing files in sequence is normal work, and a false restart would be worse
+than a missed nudge.
+
 ## Limitations
 
-- **Exact repeats only.** The guard keys on tool name plus arguments, so an agent doing the same
-  *kind* of work with varying parameters — checking grounding for word after word, or incrementing
-  a counter — is not detected. A semantic loop detector is a separate concern.
+- **Semantic similarity is out of scope.** An agent doing the same *kind* of work with genuinely
+  varying parameters — checking grounding for word after word, or incrementing a counter — is not
+  detected. Every call is unique and no fixed cycle exists, so nothing fires. That is a similarity
+  problem, not a sequence one.
 - **`description` is part of the key.** For tools where the description is required (bash, for
   instance), two calls cannot be byte-identical with different descriptions, so an agent that
-  varies its description evades detection. This is inherent to exact-match tracking.
+  varies its description evades exact-repeat detection.
 - **The summarizer sees only guard-extracted facts** — tool names, counts, and truncated results.
   It cannot see the agent's reasoning or original task, so it should not be expected to judge
   intent.

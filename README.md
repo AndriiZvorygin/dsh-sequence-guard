@@ -85,13 +85,26 @@ not sustained throughput.
 
 ## Known limitations
 
-**Exact repeats only.** The guard keys on tool name plus arguments. An agent doing the same *kind*
-of work with varying parameters — checking grounding for word after word, or incrementing a counter
-— is not detected. That is a semantic-loop problem and needs a different approach.
+## What it detects
 
-**`description` is part of the key.** Where a tool requires a description (bash does), two calls
-cannot be byte-identical with different descriptions, so varying the description evades detection.
-This follows from exact matching rather than being a bug, but it is worth knowing.
+**Exact repeats.** The guard keys on tool name plus arguments. Four identical calls in a row trigger
+a correction; six restart the turn.
+
+**Repeating sequences.** A cycle of two to five *different* calls that keeps recurring inside the
+tracking window is caught too — `read a, write a, read b, write b` over and over fires even though no
+single call ever repeats. Similarly, tool names rotating in a fixed pattern (`read, write, read,
+write`) across four or more full cycles is detected as tool-cycling.
+
+These weaker patterns only steer once rather than restarting a turn, because they also occur in
+legitimate exploration — reading and editing files in sequence is normal work.
+
+**What it does not catch:** an agent doing the same *kind* of work with genuinely varying parameters —
+checking grounding for word after word, or incrementing a counter. Every call is unique and no fixed
+cycle exists, so nothing fires. That is a semantic-similarity problem, not a sequence one.
+
+**`description` is part of the key.** Where a tool requires a description (bash does), two calls cannot
+be byte-identical with different descriptions, so varying the description evades exact-repeat
+detection. This follows from exact matching rather than being a bug.
 
 **The summarizer sees only what the guard extracts** — tool names, counts, truncated results. It
 cannot see the agent's reasoning or original task, so don't expect it to judge intent.
@@ -104,9 +117,10 @@ Tests run against the live plugin source with a stubbed LLM import:
 npm test
 ```
 
-29 assertions cover the escalation ladder, inbox preservation on cancel, registry caller resolution,
-settle ordering before the recovery append, `[poll]` exemption, refusal windows, summarizer
-failure and timeout fallbacks, and stall-info surfacing.
+34 assertions cover the escalation ladder, repeating-sequence and tool-cycling detection, inbox
+preservation on cancel, registry caller resolution, settle ordering before the recovery append,
+`[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks, and stall-info
+surfacing. One test documents the semantic-similarity boundary explicitly.
 
 To force a real loop end to end, run it in a throwaway profile rather than a live session — the
 guard's restart would cancel your own turn.
