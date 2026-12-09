@@ -49,6 +49,28 @@ The summarizer child inherits the parent's LLM route when no explicit route is n
 no extra authorization. If it fails or times out, the guard falls back to the built-in summary and
 the restart proceeds regardless — a broken summarizer never costs an agent its recovery.
 
+### A verified configuration
+
+This plugin was developed and tested against a local model server, and that route is confirmed
+working end to end — a real loop produced `turn restarted with a summarizer summary (848 chars)`
+and the agent resumed cleanly:
+
+```yaml
+summarizer:
+  provider: strata
+  model: qwen4-35b-a3b-ud-iq4-xs
+  timeoutMs: 60000
+```
+
+`strata` here is a private OpenAI-compatible endpoint (`http://127.0.0.1:8081/v1`) serving
+Qwen4 35B A3B on an RTX 3090, declared under `llm-pi-ai.providers` in the profile patch. It is an
+example of a working route, not a default — you will not have it unless you run a similar server.
+
+**Any provider reachable from your Harness process works the same way.** Name one you already have
+configured; if you omit `provider` and `model`, the child inherits the parent's route and needs no
+configuration at all. The strata route is a quality option, not a requirement — with no summarizer
+route named, the guard builds the summary locally and the restart still works.
+
 ## Configuration
 
 ```yaml

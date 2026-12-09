@@ -61,6 +61,24 @@ The restart summary is built locally by default — no model call, no cost. Nami
 which needs no extra authorization. If the summarizer fails or times out, the guard uses the
 built-in summary and restarts anyway.
 
+### Example: a local model server
+
+This plugin was tested against a private OpenAI-compatible endpoint serving Qwen4 35B A3B on an
+RTX 3090, and that route is confirmed working end to end — a real loop produced
+`turn restarted with a summarizer summary (848 chars)` and the agent resumed cleanly:
+
+```yaml
+summarizer:
+  provider: strata                    # declared under llm-pi-ai.providers
+  model: qwen4-35b-a3b-ud-iq4-xs
+  timeoutMs: 60000
+```
+
+You will not have a `strata` provider unless you run something similar. **Any provider already
+reachable from your Harness works the same way** — name one you have, or omit both fields to inherit
+the parent's route and configure nothing. The explicit route improves summary quality; it is not
+required for the guard to work.
+
 ## Known limitations
 
 **Exact repeats only.** The guard keys on tool name plus arguments. An agent doing the same *kind*
