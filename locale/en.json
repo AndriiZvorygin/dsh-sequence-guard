@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Sequence guard",
+    "description": "Detects an agent stuck repeating one tool call, corrects it, and restarts the turn with a summary of what it had established instead of ending the session.",
+    "detail": "docs/DETAIL.md"
+  }
+}

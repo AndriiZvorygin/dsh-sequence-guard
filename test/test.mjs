@@ -1,0 +1,291 @@
+// Stub harness for the sequence-guard summarizer. Mirrors how dsh-subagent
+// authenticates a caller: startActivation() rejects any parent that is not the
+// exact live instance held in the agents registry (dsh-subagent/lib/index.js:3024).
+import { apply } from './.guard.mjs';
+
+let passed = 0;
+let failed = 0;
+const results = [];
+function ok(name, cond, detail = '') {
+  if (cond) { passed++; results.push(`  PASS  ${name}`); }
+  else { failed++; results.push(`  FAIL  ${name}${detail ? ` — ${detail}` : ''}`); }
+}
+
+/** Flatten a user message into its text, as the model would receive it. */
+function textOf(msg) {
+  const content = msg?.content ?? [];
+  return content.map((part) => (typeof part === 'string' ? part : part?.text ?? '')).join('\n');
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** Build a fake agent plus a registry that returns the exact live instance. */
+function makeAgent(id) {
+  const agent = {
+    id,
+    session: { header: { origin: 'root' }, isOwnSeq: () => false, log: [] },
+    phase: { kind: 'working' },
+    steered: [], cancelled: [], followups: [],
+    steer(msg) { this.steered.push(msg); },
+    cancel(cause, opts) {
+      this.cancelled.push({ cause, opts });
+      // Cancelling a turn makes it settle asynchronously, as the real service does.
+      setTimeout(() => { this.phase = { kind: 'idle' }; }, 20);
+    },
+    followup(msg) { this.followups.push(msg); },
+  };
+  return agent;
+}
+
+function makeCtx({ agents, subagents, summarizer }) {
+  const listeners = {};
+  const warns = [];
+  const ctx = {
+    logger: { warn: (t) => warns.push(t) },
+    systemPrompt: { section() {} },
+    on(ev, fn) { (listeners[ev] ??= []).push(fn); },
+    inject(_deps, fn) { fn({ systemPrompt: { section() {} } }); },
+    tools: { guard() {} },
+    get(name) {
+      if (name === 'agents') return agents;
+      if (name === 'subagents') return subagents;
+      return undefined;
+    },
+  };
+  const emit = (agent, exec, result) => (listeners['tools/result'] ?? []).forEach((fn) => fn({ agent, ...exec }, result));
+  return { ctx, emit, warns };
+}
+
+/** A subagents stub that enforces the live-caller rule. */
+function makeSubagents({ agent, behaviour = 'ok', text = 'SUMMARY FROM MODEL', delay = 0, onStart }) {
+  const state = { started: [], disposed: 0 };
+  const subagents = {
+    async startActivation(spec) {
+      state.started.push(spec);
+      onStart?.(spec);
+      // dsh-subagent/lib/index.js:3024 — the exact live instance is required.
+      if (!spec.parent || spec.parent !== agent) {
+        throw new Error('subagent creation requires the exact live parent agent');
+      }
+      if (behaviour === 'throw') throw new Error('subagent tree access requires the exact live caller');
+      let aborted = false;
+      const result = new Promise((resolve, reject) => {
+        spec.signal?.addEventListener('abort', () => {
+          aborted = true;
+          reject(new Error('aborted'));
+        });
+        setTimeout(() => {
+          if (aborted) return;
+          if (behaviour === 'never') return;
+          resolve({ stopReason: 'completed', structured: { summary: text, waiting_for: 'waiting for the server to start', last_result_answered: 'no', next_step: 'check the server logs instead of polling' }, output: [] });
+        }, delay);
+      });
+      return { result, dispose() { state.disposed++; } };
+    },
+  };
+  return { subagents, state };
+}
+
+async function loop(agent, emit, { n = 6, name = 'bash', args = { command: 'cat x' }, description } = {}) {
+  for (let i = 0; i < n; i++) {
+    emit(agent, { name, arguments: description ? { ...args, description } : args }, { text: 'same output' });
+    await tick();
+  }
+  await sleep(60);
+}
+
+function reset(text = 'SUMMARY FROM MODEL') {
+  return text;
+}
+
+// ---------------------------------------------------------------- scenarios
+
+async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
+  const agent = makeAgent(`agent-${Math.random().toString(36).slice(2)}`);
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents, state } = makeSubagents({ agent, behaviour, delay });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer });
+  apply(ctx, {
+    repeatThreshold: 3,
+    summarizer,
+  });
+  await loop(agent, emit);
+  // Let a pending summarizer timeout and the settle window finish.
+  await sleep((summarizer?.timeoutMs ?? 0) + 120);
+  return { agent, state, warns };
+}
+
+// 1. Explicit route is passed through as agentOptions.
+{
+  const s = await scenario({
+    label: 'explicit',
+    summarizer: { provider: 'strata', model: 'qwen4-35b-a3b-ud-iq4-xs', timeoutMs: 5000 },
+  });
+  ok('explicit route: exactly one restart cancel', s.agent.cancelled.length === 1, `cancels=${s.agent.cancelled.length}`);
+  ok('explicit route: cancel keeps the inbox', s.agent.cancelled[0]?.opts?.keepInbox === true);
+  ok('explicit route: agentOptions carries strata',
+    s.state.started[0]?.agentOptions?.provider === 'strata'
+    && s.state.started[0]?.agentOptions?.model === 'qwen4-35b-a3b-ud-iq4-xs', JSON.stringify(s.state.started[0]?.agentOptions));
+  ok('explicit route: followup carries the model summary',
+    s.agent.followups.length === 1 && textOf(s.agent.followups[0]).includes('SUMMARY FROM MODEL'));
+  ok('explicit route: child disposed', s.state.disposed === 1, `disposed=${s.state.disposed}`);
+  ok('explicit route: no error lines',
+    !s.warns.some((w) => w.includes('failed') || w.includes('handling failed')), s.warns.join(' | '));
+}
+
+// 2. Inherited route: no agentOptions at all.
+{
+  const s = await scenario({ label: 'inherit', summarizer: { timeoutMs: 5000 } });
+  ok('inherit route: no agentOptions is sent (inherits parent)',
+    s.state.started.length === 1 && s.state.started[0].agentOptions === undefined,
+    JSON.stringify(s.state.started[0]?.agentOptions));
+  ok('inherit route: followup carries the model summary',
+    s.agent.followups.length === 1 && textOf(s.agent.followups[0]).includes('SUMMARY FROM MODEL'));
+  ok('inherit route: child disposed', s.state.disposed === 1);
+}
+
+// 3. Half-configured route falls back to inheritance.
+{
+  const s = await scenario({ summarizer: { provider: 'strata', timeoutMs: 5000 } });
+  ok('half route: falls back to inheritance', s.state.started[0]?.agentOptions === undefined);
+}
+
+// 4. Registry wrapper (what caused the original failure) is resolved.
+{
+  const agent = makeAgent('agent-wrapper');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents, state } = makeSubagents({ agent });
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
+  for (let i = 0; i < 6; i++) {
+    emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
+    await tick();
+  }
+  await sleep(60);
+  ok('wrapper: began the restart', agent.cancelled.length === 1);
+  ok('wrapper: registry lookup resolved the live caller',
+    state.started[0]?.parent === agent, 'parent !== live agent');
+  ok('wrapper: summary used, not built-in',
+    textOf(agent.followups[0]).includes('SUMMARY FROM MODEL'));
+}
+
+// 5. Summarizer failure falls back to the built-in summary, turn still restarts.
+{
+  const s = await scenario({
+    summarizer: { provider: 'strata', model: 'qwen4-35b-a3b-ud-iq4-xs', timeoutMs: 5000 },
+    behaviour: 'throw',
+  });
+  ok('failure: turn still restarted', s.agent.cancelled.length === 1);
+  ok('failure: built-in summary used',
+    s.agent.followups.length === 1
+    && textOf(s.agent.followups[0]).includes('What that turn established')
+    && !textOf(s.agent.followups[0]).includes('SUMMARY FROM MODEL'));
+  ok('failure: warns with the route label',
+    s.warns.some((w) => w.includes('summarizer on strata/qwen4-35b-a3b-ud-iq4-xs failed')), s.warns.join(' | '));
+  ok('failure: no "handling failed" line',
+    !s.warns.some((w) => w.includes('handling failed')), s.warns.join(' | '));
+}
+
+// 6. Timeout fires and still restarts the turn with the built-in summary.
+{
+  const s = await scenario({
+    summarizer: { provider: 'strata', model: 'qwen4-35b-a3b-ud-iq4-xs', timeoutMs: 120 },
+    behaviour: 'never',
+  });
+  ok('timeout: turn still restarted', s.agent.cancelled.length === 1);
+  ok('timeout: built-in summary used', s.agent.followups[0] && !textOf(s.agent.followups[0]).includes('SUMMARY FROM MODEL'));
+  ok('timeout: reported as a timeout',
+    s.warns.some((w) => w.includes('no summary within 120 ms')), s.warns.join(' | '));
+}
+
+// 7. Recovery is appended only after the turn settled (no "outside a SessionStore").
+{
+  const agent = makeAgent('agent-settle');
+  const phasesAtFollowup = [];
+  const realFollowup = agent.followup.bind(agent);
+  agent.followup = (msg) => { phasesAtFollowup.push(agent.phase.kind); realFollowup(msg); };
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
+  for (let i = 0; i < 6; i++) {
+    emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
+    await tick();
+  }
+  await sleep(80);
+  ok('settle: followup sent while agent was idle', phasesAtFollowup[0] === 'idle', `phase=${phasesAtFollowup[0]}`);
+  ok('settle: exactly one followup', phasesAtFollowup.length === 1);
+}
+
+// 8. Summarizer disabled leaves the built-in path and never spawns.
+{
+  const s = await scenario({ summarizer: { enabled: false } });
+  ok('disabled: no subagent started', s.state.started.length === 0);
+  ok('disabled: built-in summary used', s.agent.followups[0] && !textOf(s.agent.followups[0]).includes('SUMMARY FROM MODEL'));
+}
+
+// 9. [poll] exemption: declared polls never trigger a restart.
+{
+  const agent = makeAgent('agent-poll');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
+  for (let i = 0; i < 12; i++) {
+    emit(agent, { name: 'bash', arguments: { command: 'cat x', description: '[poll] wait for the server' } }, { text: 'same' });
+    await tick();
+  }
+  await sleep(60);
+  ok('[poll]: never steered or restarted', agent.steered.length === 0 && agent.cancelled.length === 0,
+    `steers=${agent.steered.length} cancels=${agent.cancelled.length}`);
+}
+
+
+// 10. Stall-info is surfaced in the recovery message and journal line.
+{
+  const agent = makeAgent('agent-stall');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
+  for (let i = 0; i < 6; i++) {
+    emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
+    await tick();
+  }
+  await sleep(60);
+  ok('stall-info: recovery message carries waiting_for',
+    textOf(agent.followups[0]).includes('waiting for the server to start'), textOf(agent.followups[0]).slice(0, 300));
+  ok('stall-info: recovery message carries last_result_answered',
+    textOf(agent.followups[0]).includes('already answers that'), textOf(agent.followups[0]).slice(0, 300));
+  ok('stall-info: journal line mentions last_result_answered',
+    warns.some((w) => w.includes('last_result_answered: no')), warns.join(' | '));
+}
+
+// 11. "yes" verdict changes the advice (already answered, move on).
+{
+  const agent = makeAgent('agent-answered');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined) };
+  const subagents = {
+    async startActivation(spec) {
+      if (!spec.parent || spec.parent !== agent) throw new Error('unauthorized');
+      return {
+        result: Promise.resolve({ stopReason: 'completed', structured: { summary: 'SUMMARY', waiting_for: 'checking if the build finished', last_result_answered: 'yes', next_step: 'run the tests' }, output: [] }),
+        dispose() {},
+      };
+    },
+  };
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
+  for (let i = 0; i < 6; i++) {
+    emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
+    await tick();
+  }
+  await sleep(60);
+  ok('answered: recovery message says the result already answers it',
+    textOf(agent.followups[0]).includes('already answers that'), textOf(agent.followups[0]).slice(0, 300));
+}
+
+console.log(results.join('\n'));
+console.log(`\n${passed} passed, ${failed} failed`);
+process.exit(failed === 0 ? 0 : 1);

@@ -1,0 +1,22 @@
+- insert:
+    - id: sequence-guard
+      name: 'dsh-sequence-guard'
+      config:
+        # An undeclared exact repeat is corrected at repeatThreshold + 1 calls
+        # in a row, corrected firmly once more, and at repeatThreshold + 3 the
+        # turn is restarted with a summary. A call whose description carries
+        # [poll] may repeat up to maxPolls times before one notice.
+        windowSize: 30
+        repeatThreshold: 3
+        maxPolls: 80
+        # The restart summary is written by a subagent started in the looping
+        # session (a child of the live caller). By default the child inherits the
+        # parent's LLM route, which needs no extra authorization. Optional:
+        #   provider / model  name an explicit route (the provider must be
+        #                     reachable from this process)
+        #   timeoutMs         how long to wait before the built-in summary
+        #   enabled: false    always use the built-in summary
+        # If the summarizer fails or times out, the guard uses a built-in
+        # summary of the turn instead.
+        summarizer:
+          timeoutMs: 60000

@@ -1,0 +1,47 @@
+{
+  "name": "dsh-sequence-guard",
+  "version": "0.1.0",
+  "description": "Detects an agent stuck repeating one tool call, corrects it, and restarts the turn with a summary instead of ending the session",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "agent",
+    "loop-detection"
+  ],
+  "license": "MIT",
+  "author": "Andrii Logan Zvorygin",
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "icon": "icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.0 <0.3.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AndriiZvorygin/dsh-sequence-guard.git"
+  },
+  "scripts": {
+    "test": "node test/run.mjs"
+  }
+}

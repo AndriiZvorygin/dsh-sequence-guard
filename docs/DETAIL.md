@@ -1,0 +1,83 @@
+# Sequence guard
+
+An agent that gets stuck repeating one tool call burns hours without producing anything.
+This plugin notices, corrects the agent, and — if corrections fail — restarts the turn with a
+summary of what it had already established, so work is never lost and the session keeps going.
+
+## What it does
+
+The guard watches every tool result in a session and tracks exact repeats: the same tool name
+with the same arguments. When one call repeats in a row, it escalates.
+
+| Repeats in a row | Action |
+|---|---|
+| 4 | A short correction is steered into the agent |
+| 5 | A firmer correction |
+| 6 | The turn is cancelled and restarted with a summary of what that turn established |
+| After that | That exact call is refused for the next 40 tool calls |
+
+The session is never ended. A restart keeps the inbox, so nothing already in flight is lost,
+and the agent resumes on a fresh turn with context about where it was.
+
+## The `[poll]` escape hatch
+
+Some repetition is legitimate: waiting for a build, a server, or a background job. Put `[poll]`
+at the start of a tool call's `description` to declare that intent. Declared polls are exempt
+from correction and restart, and only receive one notice after 80 repetitions.
+
+The guard also teaches the tag through a system prompt section, so agents learn it without
+reading the documentation.
+
+## The restart summary
+
+On a restart, the guard writes a hand-off note for the agent from facts extracted out of its own
+session log: what the turn established, what was in progress when it stalled, and what to try
+instead. It also reports what the repeated call was waiting for, whether its last result already
+answered that, and one concrete next step.
+
+By default this summary is built locally from the session log — no model call, no cost, no
+network. You can instead route it to a subagent for prose quality:
+
+```yaml
+summarizer:
+  provider: strata          # optional; omit to build locally
+  model: qwen4-35b-a3b-ud-iq4-xs
+  timeoutMs: 60000
+```
+
+The summarizer child inherits the parent's LLM route when no explicit route is named, which needs
+no extra authorization. If it fails or times out, the guard falls back to the built-in summary and
+the restart proceeds regardless — a broken summarizer never costs an agent its recovery.
+
+## Configuration
+
+```yaml
+- id: sequence-guard
+  name: 'dsh-sequence-guard'
+  config:
+    windowSize: 30        # how many recent calls to track per key
+    repeatThreshold: 3    # corrections start at threshold + 1; restart at threshold + 3
+    maxPolls: 80          # declared [poll] repeats before one notice
+    summarizer:
+      timeoutMs: 60000
+```
+
+All fields are optional. The defaults above are what ships.
+
+## Limitations
+
+- **Exact repeats only.** The guard keys on tool name plus arguments, so an agent doing the same
+  *kind* of work with varying parameters — checking grounding for word after word, or incrementing
+  a counter — is not detected. A semantic loop detector is a separate concern.
+- **`description` is part of the key.** For tools where the description is required (bash, for
+  instance), two calls cannot be byte-identical with different descriptions, so an agent that
+  varies its description evades detection. This is inherent to exact-match tracking.
+- **The summarizer sees only guard-extracted facts** — tool names, counts, and truncated results.
+  It cannot see the agent's reasoning or original task, so it should not be expected to judge
+  intent.
+- **One guard per session.** If another loop-detection plugin is installed, both will observe the
+  same repeats.
+
+## Requirements
+
+DeepSeek Harness 0.2.x. No dependencies beyond the harness itself.
