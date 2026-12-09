@@ -63,13 +63,17 @@ summarizer:
 ```
 
 `strata` here is a private OpenAI-compatible endpoint (`http://127.0.0.1:8081/v1`) serving
-Qwen4 35B A3B on an RTX 3090, declared under `llm-pi-ai.providers` in the profile patch. It is an
-example of a working route, not a default — you will not have it unless you run a similar server.
+Qwen4-35B-A3B UD-IQ4_XS through [Strata](https://github.com/alesha-pro/Strata), an optimized CUDA
+fork for RTX 3090 (`sm_86`). That build reports 285–1,039 tok/s solo on a single 3090 with this
+quantization. It is an example of a working route, not a default — you will not have it unless you
+run a similar server.
 
 **Any provider reachable from your Harness process works the same way.** Name one you already have
 configured; if you omit `provider` and `model`, the child inherits the parent's route and needs no
 configuration at all. The strata route is a quality option, not a requirement — with no summarizer
-route named, the guard builds the summary locally and the restart still works.
+route named, the guard builds the summary locally and the restart still works. A local server is a
+good fit here specifically because the summary is short and latency-bound rather than
+throughput-bound.
 
 ## Configuration
 

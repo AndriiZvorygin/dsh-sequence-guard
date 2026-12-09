@@ -63,8 +63,9 @@ built-in summary and restarts anyway.
 
 ### Example: a local model server
 
-This plugin was tested against a private OpenAI-compatible endpoint serving Qwen4 35B A3B on an
-RTX 3090, and that route is confirmed working end to end — a real loop produced
+This plugin was tested against a private OpenAI-compatible endpoint serving Qwen4-35B-A3B UD-IQ4_XS
+through [Strata](https://github.com/alesha-pro/Strata), an optimized CUDA fork for RTX 3090. That
+route is confirmed working end to end — a real loop produced
 `turn restarted with a summarizer summary (848 chars)` and the agent resumed cleanly:
 
 ```yaml
@@ -78,6 +79,9 @@ You will not have a `strata` provider unless you run something similar. **Any pr
 reachable from your Harness works the same way** — name one you have, or omit both fields to inherit
 the parent's route and configure nothing. The explicit route improves summary quality; it is not
 required for the guard to work.
+
+A local server suits this well because the summary is short: what matters is time-to-first-token,
+not sustained throughput.
 
 ## Known limitations
 
