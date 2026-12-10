@@ -17,8 +17,21 @@ session continues; the work stands.
 
 ## Install
 
-In the DeepSeek Harness Web GUI, open **Plugins** → **Add plugin** and point it at this repository,
-or install from a local clone:
+In the DeepSeek Harness Web GUI, open **Plugins** → **Add plugin** and point it at this repository.
+
+As a profile dependency, add to the profile's `package.json`:
+
+```json
+{
+  "dependencies": { "dsh-sequence-guard": "github:AndriiZvorygin/dsh-sequence-guard" },
+  "dsh": { "profile": { "bundles": ["dsh-sequence-guard"] } }
+}
+```
+
+The bundle name is the package name — DSH resolves bundles by package name from `node_modules`, so
+`@local/...` scoped names will not match unless the package declares that scope.
+
+Or install from a local clone:
 
 ```bash
 git clone https://github.com/AndriiZvorygin/dsh-sequence-guard.git
