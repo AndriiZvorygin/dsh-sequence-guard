@@ -126,7 +126,15 @@ itself. Observed shapes include restated conclusions ("OK, I think the key insig
 and long reasoning with no output at all — measured in practice at 18,861 and 25,705 characters.
 
 Detection splits sentences and measures what share of them repeat. A high repeated share means
-restating; reasoning above `silentChars` with no output is a stall on its own.
+restating.
+
+**Length alone is not evidence.** An earlier version treated reasoning over `silentChars` with no
+output as a stall, which was wrong: deep reasoning legitimately runs to tens of thousands of
+characters. One long session measured a median block of 4,269 characters, p90 of 28,303 and a maximum
+of 311,457, with 31% of blocks over the old 12,000 threshold. Acting on length restarted a third of
+that session's turns — 22 restarts in about twelve minutes — and the agent reported that its turns
+kept being killed before it could act. The repeated-sentence rule never false-fired across the same
+session. `silentEnabled` is therefore false by default.
 
 The escalation advances one stage per model call, because the agent needs a chance to respond between
 nudges:

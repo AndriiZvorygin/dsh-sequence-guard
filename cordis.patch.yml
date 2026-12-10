@@ -32,7 +32,14 @@
           enabled: true
           minChars: 4000        # below this, thinking is too short to judge
           repeatFraction: 0.35  # share of repeated sentences that means spinning
-          silentChars: 12000    # reasoning this long with no output is a stall
+          # Length alone is NOT evidence of a loop. Deep reasoning legitimately runs
+          # to tens of thousands of characters: one long session measured a median
+          # block of 4,269 chars, p90 of 28,303 and a max of 311,457, with 31% of
+          # blocks over the old 12,000 threshold — acting on length alone restarted
+          # a third of its turns. Off by default; raise silentChars and set
+          # silentEnabled if a profile specifically wants length-based detection.
+          silentEnabled: false
+          silentChars: 60000
           maxEscalations: 3     # nudge, reflect, then restart the turn
         # The restart summary is written by a subagent started in the looping
         # session (a child of the live caller). By default the child inherits the

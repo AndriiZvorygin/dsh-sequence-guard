@@ -493,6 +493,56 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
     !warns.some((w) => w.includes('degenerate reasoning')), warns.join(' | ').slice(0, 200));
 }
 
+// 21. Long thinking alone is not a loop (regression: the teacher session).
+{
+  const agent = makeAgent('longthink');
+  const agents = { get: (id) => (id === 'agent-longthink' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  // Default config: the length rule must be off.
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  // 40,000 characters of varied reasoning — longer than the old 12,000 threshold,
+  // but every sentence distinct. This is what deep thinking looks like.
+  const topics = ['dispatch','grammar','codec','index','volume','spelling','frame','gate'];
+  const long = Array.from({ length: 400 }, (_, i) =>
+    `Consider aspect ${i}: the ${topics[i % 8]} behaves differently here, and item ${i} adds `
+    + `a distinct observation that has not appeared before in this reasoning.`).join(' ');
+  ok('longthink: test text exceeds the old threshold', long.length > 12000, `${long.length} chars`);
+
+  async function* chunks() {
+    for (let i = 0; i < long.length; i += 500) yield { type: 'reasoning-delta', text: long.slice(i, i + 500) };
+  }
+  const out = stream('agent-longthink', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+  if (out) for await (const _ of out) { /* drain */ }
+  await sleep(40);
+  ok('longthink: long varied reasoning is not restarted',
+    !warns.some((w) => w.includes('degenerate reasoning')), warns.join(' | ').slice(0, 200));
+}
+
+// 22. Restated reasoning IS still caught with the length rule off.
+{
+  const agent = makeAgent('restated');
+  const agents = { get: (id) => (id === 'agent-restated' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  const loop = 'OK, I think the key insight is that we cannot ground this word. '
+    + 'So the user wants a real English word instead. ';
+  const stalled = loop.repeat(40);
+  async function* chunks() {
+    for (let i = 0; i < stalled.length; i += 200) yield { type: 'reasoning-delta', text: stalled.slice(i, i + 200) };
+  }
+  const out = stream('agent-restated', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+  if (out) for await (const _ of out) { /* drain */ }
+  await sleep(40);
+  ok('restated: repetition is still caught with the length rule off',
+    warns.some((w) => w.includes('degenerate reasoning')), warns.join(' | ').slice(0, 200));
+}
+
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

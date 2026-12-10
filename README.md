@@ -73,7 +73,8 @@ Every field is optional; these are the defaults.
       enabled: true       # detect degenerate thinking loops
       minChars: 4000      # below this, thinking is too short to judge
       repeatFraction: 0.35 # share of repeated sentences that means spinning
-      silentChars: 12000  # reasoning this long with no output is a stall
+      silentEnabled: false # length alone is not a loop; off by default
+      silentChars: 60000  # only used when silentEnabled is true
       maxEscalations: 3   # nudge, reflect, then restart
     summarizer:
       # provider / model   route the summary to a subagent; omit to build it locally
@@ -145,6 +146,11 @@ nothing reaches the tool-result path and the pattern guard cannot see it. What h
 thinking stream that grows without converging: the same conclusions restated, the same decision
 re-opened. Observed in practice at 18,000 and 25,000 characters of reasoning with no output.
 
+Detection is on **repetition**, not length. Long thinking is normal work: one deep-reasoning session
+measured a median block of 4,269 characters, p90 of 28,303 and a maximum of 311,457, with 31% of blocks
+over a 12,000-character bar. Treating length as evidence restarted a third of that session's turns and
+the agent reported being unable to act at all. The length rule is therefore off by default.
+
 This escalates one stage per model call:
 
 1. Nudge it to finish the thought and respond.
@@ -175,7 +181,7 @@ Tests run against the live plugin source with a stubbed LLM import:
 npm test
 ```
 
-46 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
+49 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
 detection, inbox preservation on cancel, registry caller resolution, settle ordering before the
 recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks,
 stall-info surfacing, the self-reported-loop nudge, degenerate-reasoning detection, and the
