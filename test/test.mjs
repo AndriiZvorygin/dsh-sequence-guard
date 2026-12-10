@@ -97,7 +97,7 @@ function makeSubagents({ agent, behaviour = 'ok', text = 'SUMMARY FROM MODEL', d
   return { subagents, state };
 }
 
-async function loop(agent, emit, { n = 6, name = 'bash', args = { command: 'cat x' }, description } = {}) {
+async function loop(agent, emit, { n = 9, name = 'bash', args = { command: 'cat x' }, description } = {}) {
   for (let i = 0; i < n; i++) {
     emit(agent, { name, arguments: description ? { ...args, description } : args }, { text: 'same output' });
     await tick();
@@ -168,7 +168,7 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   const { subagents, state } = makeSubagents({ agent });
   const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
   apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 9; i++) {
     emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
     await tick();
   }
@@ -219,7 +219,7 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   const { subagents } = makeSubagents({ agent });
   const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
   apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 9; i++) {
     emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
     await tick();
   }
@@ -259,7 +259,7 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   const { subagents } = makeSubagents({ agent });
   const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
   apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 9; i++) {
     emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
     await tick();
   }
@@ -287,7 +287,7 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   };
   const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
   apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 9; i++) {
     emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
     await tick();
   }
@@ -603,6 +603,55 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   const facts = turnFactsFor(agent, 'bash|{"command":"nope"}');
   ok('nomatch: says the call could not be located', /could not be located/.test(facts), facts.slice(0, 200));
   ok('nomatch: does not claim "repeated 0 times"', !/repeated 0 times/.test(facts), facts.slice(0, 200));
+}
+
+// 26. Three steers precede any cancellation, and an agent that heeds one is spared.
+{
+  const agent = makeAgent('ladder');
+  const agents = { get: (id) => (id === 'agent-ladder' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
+
+  // Four identical calls: the first warning only.
+  for (let i = 0; i < 4; i++) { emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' }); await tick(); }
+  ok('ladder: no cancel after one repeat', agent.cancelled.length === 0, `cancels=${agent.cancelled.length}`);
+  ok('ladder: one steer sent', agent.steered.length === 1, `steers=${agent.steered.length}`);
+
+  // Six calls: three steers, still no cancel.
+  for (let i = 0; i < 2; i++) { emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' }); await tick(); }
+  ok('ladder: still no cancel after two more repeats', agent.cancelled.length === 0, `cancels=${agent.cancelled.length}`);
+  ok('ladder: three steers sent before any cancel', agent.steered.length === 3, `steers=${agent.steered.length}`);
+
+  // Seventh call: the turn is finally stopped.
+  emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
+  await tick();
+  await sleep(120);
+  ok('ladder: cancelled only on the fourth repeat', agent.cancelled.length === 1, `cancels=${agent.cancelled.length}`);
+  ok('ladder: no further steer after cancelling', agent.steered.length === 3, `steers=${agent.steered.length}`);
+
+  // The warnings say what avoids cancellation.
+  const first = textOf(agent.steered[0]);
+  ok('ladder: first warning states the consequence', /turn will be stopped/.test(first), first.slice(0, 200));
+  ok('ladder: first warning lists how to avoid it', /To avoid that/.test(first), first.slice(0, 300));
+  const last = textOf(agent.steered[2]);
+  ok('ladder: final warning names the cancellation', /cancelled and restarted with a written summary/.test(last), last.slice(0, 250));
+}
+
+// 27. An agent that changes course after a steer is never cancelled.
+{
+  const agent = makeAgent('heeds');
+  const agents = { get: (id) => (id === 'agent-heeds' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { timeoutMs: 5000 } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { timeoutMs: 5000 } });
+
+  // Three identical calls (warning), then it does something else.
+  for (let i = 0; i < 4; i++) { emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' }); await tick(); }
+  emit(agent, { name: 'read', arguments: { file_path: 'other.rs' } }, { text: 'different' });
+  emit(agent, { name: 'bash', arguments: { command: 'ls -la' } }, { text: 'different' });
+  await sleep(80);
+  ok('heeds: changing course avoids cancellation', agent.cancelled.length === 0, `cancels=${agent.cancelled.length}`);
 }
 
 console.log(results.join('\n'));

@@ -62,7 +62,7 @@ Every field is optional; these are the defaults.
   name: 'dsh-sequence-guard'
   config:
     windowSize: 30        # recent calls tracked per repeat key
-    repeatThreshold: 3    # corrections at +1, restart at +3
+    repeatThreshold: 3    # three steers at +1..+3, restart at +4
     maxPolls: 80          # declared [poll] repeats before one notice
     pattern:
       enabled: true       # detect calls differing only in their numbers
@@ -112,6 +112,24 @@ required for the guard to work.
 
 A local server suits this well because the summary is short: what matters is time-to-first-token,
 not sustained throughput.
+
+## The escalation ladder
+
+A repeated tool call gets three warnings before anything is cancelled, so an agent that changes
+course after the first one never loses its in-flight work:
+
+| Repeat | What happens |
+|---|---|
+| +1 | Warn, and list what avoids a restart: change the call, mark it `[poll]`, or report the blocker |
+| +2 | Warn again; say this is the last chance before the turn stops |
+| +3 | Final warning naming the consequence: cancelled and restarted with a written summary |
+| +4 | Cancel the turn and follow up with a summarizer-written hand-off |
+
+Each warning states the consequence and the alternatives, so the agent knows what it is being
+measured against rather than receiving a vague nudge. Declared `[poll]` calls are exempt at every
+stage — waiting for something to change is legitimate work, not a loop.
+
+Degenerate reasoning escalates separately, one stage per model call:
 
 ## Known limitations
 
@@ -181,7 +199,7 @@ Tests run against the live plugin source with a stubbed LLM import:
 npm test
 ```
 
-59 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
+69 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
 detection, inbox preservation on cancel, registry caller resolution, settle ordering before the
 recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks,
 stall-info surfacing, the self-reported-loop nudge, degenerate-reasoning detection, and the
