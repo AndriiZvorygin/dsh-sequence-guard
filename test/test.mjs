@@ -1,7 +1,7 @@
 // Stub harness for the sequence-guard summarizer. Mirrors how dsh-subagent
 // authenticates a caller: startActivation() rejects any parent that is not the
 // exact live instance held in the agents registry (dsh-subagent/lib/index.js:3024).
-import { apply } from './.guard.mjs';
+import { apply, turnFacts as turnFactsFor } from './.guard.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -566,6 +566,43 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   ok('sendsource: senderSessionId is a non-empty string',
     typeof src?.senderSessionId === 'string' && src.senderSessionId.length > 0,
     JSON.stringify(src?.senderSessionId));
+}
+
+// 24. turnFacts describes the turn that made calls, not a trailing empty one.
+{
+  // Reproduces the reported bug: after cancel(), the log ends with a higher turn
+  // number that contains no tool call, so picking "the last turn" selected an
+  // empty turn and produced "made 0 tool calls ()" / "repeated 0 times: unknown".
+  const agent = makeAgent('emptytail');
+  const key = 'bash|{"command":"cargo test"}';
+  agent.session.log = [
+    { type: 'turn/start', data: { turn: 129 } },
+    { type: 'tool/call', data: { turn: 130, name: 'bash', arguments: '{"command":"cargo test"}', callId: 'c1' } },
+    { type: 'tool/result', data: { turn: 130, message: { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'test failure' }] } } },
+    { type: 'tool/call', data: { turn: 130, name: 'bash', arguments: '{"command":"cargo test"}', callId: 'c2' } },
+    { type: 'tool/result', data: { turn: 130, message: { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: 'test failure' }] } } },
+    // The cancellation tail: a higher turn with no tool call at all.
+    { type: 'turn/start', data: { turn: 131 } },
+    { type: 'assistant/attempt', data: { turn: 131 } },
+    { type: 'turn/end', data: { turn: 131 } },
+  ];
+  const facts = turnFactsFor(agent, key);
+  ok('emptytail: describes the turn that made calls', /Turn 130 made 2 tool calls/.test(facts), facts.slice(0, 160));
+  ok('emptytail: does not report zero calls', !/made 0 tool calls/.test(facts), facts.slice(0, 160));
+  ok('emptytail: names the stalled call', /cargo test/.test(facts), facts.slice(0, 200));
+  ok('emptytail: reports the real repeat count', /ran 2 times/.test(facts), facts.slice(0, 200));
+}
+
+// 25. A key that matches nothing says so instead of claiming an unknown call.
+{
+  const agent = makeAgent('nomatch');
+  agent.session.log = [
+    { type: 'tool/call', data: { turn: 7, name: 'read', arguments: '{"file_path":"a.rs"}', callId: 'r1' } },
+    { type: 'turn/end', data: { turn: 8 } },
+  ];
+  const facts = turnFactsFor(agent, 'bash|{"command":"nope"}');
+  ok('nomatch: says the call could not be located', /could not be located/.test(facts), facts.slice(0, 200));
+  ok('nomatch: does not claim "repeated 0 times"', !/repeated 0 times/.test(facts), facts.slice(0, 200));
 }
 
 console.log(results.join('\n'));

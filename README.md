@@ -181,7 +181,7 @@ Tests run against the live plugin source with a stubbed LLM import:
 npm test
 ```
 
-49 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
+59 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
 detection, inbox preservation on cancel, registry caller resolution, settle ordering before the
 recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks,
 stall-info surfacing, the self-reported-loop nudge, degenerate-reasoning detection, and the
