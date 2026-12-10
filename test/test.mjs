@@ -543,6 +543,31 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
     warns.some((w) => w.includes('degenerate reasoning')), warns.join(' | ').slice(0, 200));
 }
 
+// 23. Injected messages carry a valid agent-message source.
+{
+  const agent = makeAgent('sendsource');
+  const agents = { get: (id) => (id === 'agent-sendsource' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+
+  // Trip the exact-repeat path so a message is injected.
+  for (let i = 0; i < 7; i++) emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'same' });
+  await sleep(40);
+
+  // The exact-repeat path restarts via followup; other paths steer.
+  const sent = agent.followups[0] ?? agent.steered[0];
+  ok('sendsource: a message was injected', !!sent,
+    `followups=${agent.followups.length} steered=${agent.steered.length}`);
+  const src = sent?.source;
+  ok('sendsource: source is an agent-message', src?.kind === 'agent-message', String(src?.kind));
+  // The harness validator requires relay form and a non-empty senderSessionId.
+  ok('sendsource: form is relay', src?.form === 'relay', String(src?.form));
+  ok('sendsource: senderSessionId is a non-empty string',
+    typeof src?.senderSessionId === 'string' && src.senderSessionId.length > 0,
+    JSON.stringify(src?.senderSessionId));
+}
+
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
