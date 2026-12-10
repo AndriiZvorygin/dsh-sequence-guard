@@ -1,7 +1,8 @@
 // Stub harness for the sequence-guard summarizer. Mirrors how dsh-subagent
 // authenticates a caller: startActivation() rejects any parent that is not the
 // exact live instance held in the agents registry (dsh-subagent/lib/index.js:3024).
-import { apply, turnFacts as turnFactsFor } from './.guard.mjs';
+import { readFile } from 'node:fs/promises';
+import { apply, turnFacts as turnFactsFor, recoveryText } from './.guard.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -652,6 +653,35 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   emit(agent, { name: 'bash', arguments: { command: 'ls -la' } }, { text: 'different' });
   await sleep(80);
   ok('heeds: changing course avoids cancellation', agent.cancelled.length === 0, `cancels=${agent.cancelled.length}`);
+}
+
+// 28. The recovery message matches the loop that actually happened.
+{
+  const callMsg = recoveryText('SUMMARY', { kind: 'call', count: 7 }, true, {});
+  ok('shape: repeated call says so', /repeated one tool call 7 times/.test(callMsg), callMsg.slice(0, 200));
+  ok('shape: repeated call gets call instructions', /use a different command or method/.test(callMsg), callMsg.slice(0, 300));
+
+  const reasoningMsg = recoveryText('SUMMARY', { kind: 'reasoning' }, true, {});
+  ok('shape: reasoning restart does not mention a tool call', !/tool call/.test(reasoningMsg), reasoningMsg.slice(0, 250));
+  ok('shape: reasoning says the reasoning looped', /your reasoning went in circles/.test(reasoningMsg), reasoningMsg.slice(0, 200));
+  // Telling an agent that restated its thinking to "use a different command" is nonsense.
+  ok('shape: reasoning gets conclusion instructions', /State the conclusion/.test(reasoningMsg), reasoningMsg.slice(0, 300));
+  ok('shape: reasoning has no stall analysis', !/You were waiting for/.test(reasoningMsg), reasoningMsg.slice(0, 300));
+
+  const seqMsg = recoveryText('SUMMARY', { kind: 'sequence', count: 5 }, true, {});
+  ok('shape: sequence says a pattern repeated', /repeated a pattern about 5 times/.test(seqMsg), seqMsg.slice(0, 220));
+
+  const patMsg = recoveryText('SUMMARY', { kind: 'pattern', count: 253 }, true, {});
+  ok('shape: number-varying says calls differed only in numbers', /differed only in their numbers/.test(patMsg), patMsg.slice(0, 220));
+}
+
+// 29. The summarizer prompt does not assume a repeated tool call.
+{
+  const src = await readFile(new URL('../lib/index.js', import.meta.url), 'utf8');
+  const prompt = src.slice(src.indexOf('const SUMMARY_PROMPT'), src.indexOf('].join', src.indexOf('const SUMMARY_PROMPT')));
+  ok('prompt: does not assert one repeated tool call', !/because it repeated one tool call/.test(prompt), prompt.slice(0, 200));
+  ok('prompt: names reasoning as a possible cause', /reasoning going in circles/.test(prompt), prompt.slice(0, 300));
+  ok('prompt: tells the summarizer not to assume', /do not assume a repeated tool call/.test(prompt), prompt.slice(0, 300));
 }
 
 console.log(results.join('\n'));
