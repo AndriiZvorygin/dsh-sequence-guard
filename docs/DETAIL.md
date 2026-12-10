@@ -120,6 +120,27 @@ rather than waiting for the call counter to reach its threshold. Reasoning is in
 with thinking on often notices the repetition there first; models that emit no reasoning simply never
 match on it.
 
+**Degenerate reasoning.** The model deliberating in circles without acting. No tool call is involved,
+so nothing reaches `tools/result` and the pattern guard cannot see it; detection watches the stream
+itself. Observed shapes include restated conclusions ("OK, I think the key insight is..." recurring)
+and long reasoning with no output at all — measured in practice at 18,861 and 25,705 characters.
+
+Detection splits sentences and measures what share of them repeat. A high repeated share means
+restating; reasoning above `silentChars` with no output is a stall on its own.
+
+The escalation advances one stage per model call, because the agent needs a chance to respond between
+nudges:
+
+1. Nudge it to finish the thought and respond.
+2. Reflect its own reasoning back — the sentences it kept repeating with counts, where it actually got
+   to, and an instruction to state a conclusion. A model cannot judge its own repetition from inside, so
+   showing it the loop is the intervention that works.
+3. Restart the turn with a summary, as for a repeated tool call.
+
+The reflection is built from the stream itself: no model call, no cost, nothing that can fail. At most
+one stage advances per stream, so a single long stall does not walk the whole ladder before the agent
+has responded.
+
 ## Limitations
 
 - **Semantic similarity is out of scope.** An agent doing the same *kind* of work with genuinely

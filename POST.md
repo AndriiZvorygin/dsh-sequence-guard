@@ -15,40 +15,37 @@ Then it got stuck in a loop.
 
 An agent ran `echo "Tool calls: N"` 253 times in a row, incrementing N from 47 to 299. It didn't crash, hang, or run out of context. It just kept going. Its final message, unprompted: *"I'm stuck in a loop."*
 
-It knew. It kept going anyway. I replayed that exact session through the guard afterwards: it fires zero times on it. More on why that matters below.
+It knew. It kept going anyway.
 
 That's the expensive part of agent loops. The agent isn't broken — it's working, spending tokens, producing nothing. Both obvious fixes are bad: kill the session and you lose completed work, or ignore it and burn hours.
 
-So I wrote dsh-sequence-guard. It watches the whole call sequence, not just individual calls:
+So I wrote dsh-sequence-guard. It watches the whole call sequence, not just individual calls. Four identical calls in a row get a correction; six restart the turn with a summary of what that turn had established. The session never ends — the inbox is kept, work stands, and the agent resumes on a fresh turn.
 
-4 in a row → correction steered in
-5 → firmer correction
-6 → turn restarted with a summary
-after → that call refused for 40 more calls
+The restart carries a hand-off note built from the agent's own session log: what it established, what was in progress, what to try instead — plus what the repeated call was waiting for and whether its last result already answered that. Built locally by default, no model call. Route it to a subagent if you want prose; if that fails the guard falls back and restarts anyway.
 
-The session never ends. Work stands. The agent resumes on a fresh turn.
+**Four shapes fire:**
 
-The restart carries a hand-off note from the agent's own session log: what it established, what was in progress, what to try instead — plus what the repeated call was waiting for and whether its last result already answered that. Built locally by default, no model call. Route it to a subagent if you want prose; if that fails the guard falls back and restarts anyway.
+**Identical repeats.** Same tool, same arguments.
 
-Legitimate waiting is exempt: `[poll]` in a description allows 80 repeats before one notice. Agents learn the tag from the system prompt.
+**Repeating sequences.** A cycle of two to five *different* calls that keeps recurring — `read a, write a, read b, write b` over and over fires even though no single call ever repeats identically. Rotating tool names across four cycles is caught separately. These steer once rather than restart, since reading and editing files in sequence is legitimate work.
 
-Two shapes fire:
+**Calls differing only in numbers.** This is the one that catches my 300-call session. `echo "Tool calls: 47"` then 48 then 49 is the same call every time, but exact matching sees 253 unique strings. Digits collapse to a placeholder and the pattern counts across the whole turn — which matters, because a counter incremented hundreds of times never fits in a sliding window.
 
-**Identical repeats.** Same tool, same arguments, four in a row → correction; six → restart.
+The trap there is false positives: fetching fifty different credentials looks identical once the values become `#`. So a pattern only counts when its *results* are alike too. Many distinct results means real variety; one result, or results trivially derived from the call itself, means nothing is being learned.
 
-**Repeating sequences.** This is the part that separates it from a naive same-call checker. A cycle of two to five *different* calls that keeps recurring gets caught — `read a, write a, read b, write b` over and over fires even though no single call ever repeats identically. Tool names rotating in a fixed pattern across four cycles is caught separately. Those steer once rather than restart, since reading and editing files in sequence is legitimate work.
+**An agent that says it's looping.** When the assistant's text or reasoning admits to being stuck or going in circles, the guard steers immediately instead of waiting for the call counter. Reasoning counts too — a model with thinking on often notices the repetition there first.
 
-**The honest boundary:** my 300-call session sits outside both. Calls 1–46 varied the word checked; 47–299 varied the number. Every call unique, no fixed cycle — so nothing fires. That's semantic similarity ("same kind of work, different arguments"), which is a harder problem than sequence matching. I left it out rather than ship something that pretends to solve it.
+Legitimate waiting stays exempt: `[poll]` in a description allows 80 repeats before one notice, and agents learn the tag from the system prompt.
 
-The guard earns its keep on the shapes it does catch. Identical repeats and short cycles are the common failure mode; the 300-call session was the unusual one where the agent caught itself.
+**What it still doesn't catch:** an agent doing the same *kind* of work where every call genuinely differs — checking grounding for word after word, each returning different content. No fixed cycle, legitimately varied results. That's semantic similarity, a harder problem than sequence matching, and I left it out rather than ship something that pretends to solve it.
 
 **Why this pairing matters.** Quantized local models drift into repetition more readily than large frontier ones, and when they do you're burning your own electricity instead of someone else's API budget. Catching the loop in six calls instead of three hundred is the difference between a hiccup and an afternoon. If you're running a 24GB card locally, this is worth having.
 
-Verified: `turn restarted with a summarizer summary (848 chars)`, agent resumed cleanly. Overnight: 22 detections, 3 restarts, zero sessions closed. 34 tests. MIT.
+Verified by replaying real sessions: the 300-call loop now escalates through two corrections and one restart; 657 legitimate calls from a working session produce no false positives. Live evidence: `turn restarted with a summarizer summary (848 chars)`, agent resumed cleanly. Overnight journal: 22 detections, 3 restarts, zero sessions closed. 40 tests. MIT.
 
 ## Version B — Reddit post (r/LocalLLaMA)
 
-**Title:** A plugin that catches AI agents stuck in tool-call loops — and the limitation that surprised me
+**Title:** A plugin that catches AI agents stuck in tool-call loops — including the ones where every call is technically unique
 
 ### Side note on the task that caused this
 
@@ -75,10 +72,6 @@ Its final message, unprompted: *"I'm stuck in a loop. The lead agent told me to 
 I've been repeating the same tool call over and over."*
 
 It knew. It kept going anyway.
-
-I should say up front that this particular session is *not* what my plugin catches — I replayed all
-300 calls through it afterwards and it fires zero times. The section below explains exactly why, and
-what it does catch instead.
 
 This is expensive in a specific way. The agent isn't broken — it's working, spending tokens, and
 producing nothing. Both obvious fixes are bad: killing the session throws away completed work, and
@@ -124,31 +117,45 @@ agents the tag, so they learn it without reading docs.
 ### What it catches
 
 **Identical repeats.** Same tool name plus same arguments. Four in a row trigger a correction; six
-restart the turn with a summary.
+restart the turn with a summary of what that turn had established.
 
-**Repeating sequences.** This is the part that separates it from a naive same-call checker, and it's
-why I'd recommend it over something that only watches for repeated individual calls. A cycle of two to
-five *different* calls that keeps recurring inside the tracking window fires too — `read a, write a,
-read b, write b` over and over gets caught even though no single call ever repeats identically. Tool
-names rotating in a fixed pattern across four or more full cycles is detected separately as
-tool-cycling.
+**Repeating sequences.** A cycle of two to five *different* calls that keeps recurring inside the
+tracking window fires too — `read a, write a, read b, write b` over and over gets caught even though no
+single call ever repeats identically. Tool names rotating in a fixed pattern across four or more full
+cycles is detected separately. These steer once rather than restarting, deliberately: reading and
+editing files in sequence is legitimate work, and a false restart would cost more than a missed nudge.
 
-Those weaker patterns steer once rather than restarting the turn, deliberately: reading and editing
-files in sequence is legitimate work, and a false restart would cost more than a missed nudge.
+**Calls that differ only in their numbers.** This is the one that catches my 300-call session, and it
+took two attempts to get right.
 
-### What it doesn't catch
+`echo "Tool calls: 47"` then 48 then 49 is the same call every time, but exact matching sees 253 unique
+strings. Collapsing digits to a placeholder fixes that — except it also makes legitimate batch work
+look identical. This session's own 51 credential fetches normalize to the same pattern once the values
+become `#`, and flagging those would be useless.
 
-**Semantic similarity.** An agent doing the same *kind* of work with genuinely varying parameters is
-invisible to it.
+So two things were needed. First, the pattern has to count across the **whole turn**, not a sliding
+window: a counter incremented hundreds of times never has that many calls in view at once, so counting
+inside a 30-call window misses exactly the loop it's meant to catch. Second, a pattern only counts when
+its *results* are alike too. Many distinct results means real variety; one result, or results
+trivially derived from the call itself, means nothing is being learned.
 
-My 300-call session marks that boundary precisely. Calls 1–46 varied the word being checked; calls
-47–299 varied the number in the echo command. Every call was unique and no fixed cycle existed, so
-nothing fired — I verified this by replaying all 300 calls through the guard after the fact. The agent
-caught its own loop at call 301 instead.
+**An agent that says it's looping.** When the assistant's text or reasoning admits to being stuck,
+going in circles, or repeating itself, the guard steers immediately rather than waiting for the call
+counter to reach its threshold. Reasoning is watched as well as text — a model with thinking on often
+notices the repetition there first, and models that emit no reasoning simply never match on it.
 
-That's a harder problem than sequence matching: it needs judging whether calls are *similar in intent*
-rather than whether they match a pattern. I left it out deliberately rather than shipping something
-that pretends to solve it.
+Legitimate waiting stays exempt: `[poll]` at the start of a description allows 80 repeats before one
+notice, and the plugin teaches agents the tag through the system prompt so they learn it unprompted.
+
+### What it still doesn't catch
+
+**Semantic similarity.** An agent doing the same *kind* of work where every call genuinely differs —
+checking grounding for word after word, each returning different content. No fixed cycle exists and the
+results legitimately vary, so nothing fires.
+
+That needs judging whether calls are similar in *intent* rather than matching a pattern, which is a
+genuinely harder problem. I left it out deliberately rather than shipping something that pretends to
+solve it.
 
 There's also a wrinkle worth knowing: for tools where `description` is required (bash, for instance),
 two calls can't be byte-identical with different descriptions, so varying the description evades
@@ -168,7 +175,19 @@ between a hiccup and an afternoon.
 
 ### Verified behavior
 
-Forced-loop tests in an isolated profile produced:
+Replaying real sessions through the guard:
+
+| Session | Result |
+|---|---|
+| The 300-call loop | Escalates through two corrections, then one restart |
+| 657 legitimate calls from a working session | No false positives |
+
+Getting there took two fixes worth mentioning. My first implementation fired **124 restarts** on the
+loop instead of one, because it re-triggered on every subsequent call rather than following an
+escalation ladder. And my first false-positive test was invalid — I extracted tool results with the
+wrong field name, so every result came back empty and the guard looked clean for the wrong reason.
+
+Live evidence from forced-loop tests:
 
 ```
 [sequence-guard] turn restarted with a summarizer summary (848 chars)
@@ -179,11 +198,11 @@ probe stopped at 6 of 9 runs because the guard refused further identical calls.
 
 Overnight journal evidence: 22 exact-repeat detections, 3 turn restarts, zero sessions closed.
 
-Ships with 34 assertions covering the escalation ladder, inbox preservation on cancel, caller
-resolution, settle ordering before the recovery append, `[poll]` exemption, refusal windows, and
-summarizer failure and timeout fallbacks. MIT licensed, no dependencies beyond the harness.
-
----
+Ships with 40 assertions covering the escalation ladder, repeating-sequence, tool-cycling and
+number-varying detection, inbox preservation on cancel, registry caller resolution, settle ordering
+before the recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout
+fallbacks, stall-info surfacing, and the self-reported-loop nudge. MIT licensed, no dependencies beyond
+the harness.
 
 ## Sources for every claim above
 
@@ -194,16 +213,23 @@ summarizer failure and timeout fallbacks. MIT licensed, no dependencies beyond t
 | 22 detections, 3 restarts overnight | `journalctl --user -u dsh-web.service` |
 | 848-char summary on a real restart | `tmp-seqguard-test/headless-*.log` (5 runs: 452/628/700/761/848) |
 | Agent diagnosed its own restart | `headless-085559.log` closing report |
-| 34 tests passing | `dsh-sequence-guard && npm test` |
+| 300-call loop caught after the fix | Replay of the real session: 2 corrections then 1 restart |
+| No false positives on real work | Replay of 657 calls from a working session |
+| 40 tests passing | `dsh-sequence-guard && npm test` |
 | Dictionary: unique senses, WordNet mapping | `pyac/software-documentation/design-specification/pyac-vliw-dictionary.md:475` — "equal English surfaces do not merge distinct senses" |
 
 ## Notes before posting
 
-- **Lead with the limitation on Reddit.** r/LocalLLaMA is skeptical of tooling posts, and "here's what
-  doesn't work" earns more trust than a feature list.
-- **Don't claim it solves semantic loops.** It doesn't, and the 300-call example proves it. Saying so
-  plainly is what makes the rest credible.
+- **Keep the honest boundary in the Reddit version.** r/LocalLLaMA is skeptical of tooling posts. The
+  post now leads with capability, but it still states plainly what the guard does *not* catch — that's
+  what makes the rest credible.
+- **Keep the remaining limitation honest.** It no longer misses the 300-call session — that's fixed —
+  but it still doesn't judge semantic similarity. Saying so plainly is what makes the rest credible.
 - **The grounding background is framing, not a second product.** It's positioned as part of a
   long-term solution to agents duplicating work, not as the thing being launched. If someone asks
   what the dictionary is, that's a reply — don't let it dilute the loop-guard story.
 - **Repo is public and installable** via Plugins → Add plugin from the repo URL.
+- **The two implementation bugs are worth mentioning if asked.** The first version fired 124 restarts
+  on one loop instead of one, and my first false-positive test passed for the wrong reason because I'd
+  read results with the wrong field name. Both are in the Reddit post; volunteering them tends to land
+  better than being caught out on them.

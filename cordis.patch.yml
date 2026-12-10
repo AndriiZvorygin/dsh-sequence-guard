@@ -23,6 +23,17 @@
         # the call counter. One nudge per turn.
         selfReport:
           enabled: true
+        # Degenerate reasoning: the model deliberating in circles without acting.
+        # No tool call is involved, so this watches the stream itself. Observed in
+        # practice at 18k-25k characters of restated thinking with no output.
+        # Escalates one stage per model call: nudge to conclude, then reflect its
+        # own reasoning back (what repeated, where it got to), then restart.
+        reasoning:
+          enabled: true
+          minChars: 4000        # below this, thinking is too short to judge
+          repeatFraction: 0.35  # share of repeated sentences that means spinning
+          silentChars: 12000    # reasoning this long with no output is a stall
+          maxEscalations: 3     # nudge, reflect, then restart the turn
         # The restart summary is written by a subagent started in the looping
         # session (a child of the live caller). By default the child inherits the
         # parent's LLM route, which needs no extra authorization. Optional:

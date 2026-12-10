@@ -413,6 +413,86 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   ok('self-report: the agent is steered', agent.steered.length > 0, `steered ${agent.steered.length}`);
 }
 
+// 18. Degenerate reasoning is detected and nudged (no tool call involved).
+{
+  const agent = makeAgent('reasoning');
+  const agents = { get: (id) => (id === 'agent-reasoning' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns, stream, listeners } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, reasoning: { enabled: true, minChars: 500, repeatFraction: 0.35 }, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  // A stream that restates the same sentences without converging.
+  const loop = 'OK, I think the key insight is that we cannot ground this word. '
+    + 'So the user wants a real English word instead. '
+    + 'Let me re-read the messages to be sure about that. ';
+  const stalled = loop.repeat(30);
+  async function* chunks() {
+    for (let i = 0; i < stalled.length; i += 200) yield { type: 'reasoning-delta', text: stalled.slice(i, i + 200) };
+  }
+  const out = stream('agent-reasoning', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+  if (out) for await (const _ of out) { /* drain */ }
+  await sleep(40);
+
+  ok('reasoning: a restating stream is detected', warns.some((w) => w.includes('degenerate reasoning')), warns.join(' | ').slice(0, 200));
+  ok('reasoning: the agent is nudged to conclude', agent.steered.length > 0, `steered ${agent.steered.length}`);
+  ok('reasoning: one escalation per stream, not the whole ladder',
+    warns.filter((w) => w.includes('degenerate reasoning')).length === 1,
+    `${warns.filter((w) => w.includes('degenerate reasoning')).length} escalations`);
+}
+
+// 19. The reflection shows the agent its own repeated sentences.
+{
+  const agent = makeAgent('reflect');
+  const agents = { get: (id) => (id === 'agent-reflect' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, reasoning: { enabled: true, minChars: 500, repeatFraction: 0.35 }, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  const loop = 'OK, I think the key insight is that we cannot ground this word. '
+    + 'So the user wants a real English word instead. ';
+  const stalled = loop.repeat(30);
+  const drive = async () => {
+    async function* chunks() {
+      for (let i = 0; i < stalled.length; i += 200) yield { type: 'reasoning-delta', text: stalled.slice(i, i + 200) };
+    }
+    const out = stream('agent-reflect', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+    if (out) for await (const _ of out) { /* drain */ }
+  };
+  await drive(); // stage 0: nudge
+  await drive(); // stage 1: reflection
+  await sleep(40);
+
+  const reflected = agent.steered.map(textOf).find((t) => t.includes('kept repeating'));
+  ok('reflect: the second escalation reflects its reasoning back', Boolean(reflected), `steered ${agent.steered.length}`);
+  ok('reflect: the reflection names what repeated',
+    Boolean(reflected?.includes('(x')), reflected ? reflected.slice(0, 200) : 'none');
+}
+
+// 20. Productive reasoning is not flagged.
+{
+  const agent = makeAgent('productive');
+  const agents = { get: (id) => (id === 'agent-productive' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, reasoning: { enabled: true, minChars: 500, repeatFraction: 0.35 }, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  // Long but genuinely varied reasoning: no repetition to catch.
+  const varied = Array.from({ length: 40 }, (_, i) =>
+    `Step ${i}: consider the ${['vocabulary','grammar','dispatch','codec','index','volume'][i % 6]} `
+    + `and note that item ${i} differs from every other item in this reasoning.`).join(' ');
+  async function* chunks() {
+    for (let i = 0; i < varied.length; i += 200) yield { type: 'reasoning-delta', text: varied.slice(i, i + 200) };
+  }
+  const out = stream('agent-productive', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+  if (out) for await (const _ of out) { /* drain */ }
+  await sleep(40);
+  ok('productive: varied reasoning is not flagged',
+    !warns.some((w) => w.includes('degenerate reasoning')), warns.join(' | ').slice(0, 200));
+}
+
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

@@ -56,6 +56,12 @@ Every field is optional; these are the defaults.
       minRepeat: 12       # such calls before the ladder starts
     selfReport:
       enabled: true       # steer when the agent says it is looping
+    reasoning:
+      enabled: true       # detect degenerate thinking loops
+      minChars: 4000      # below this, thinking is too short to judge
+      repeatFraction: 0.35 # share of repeated sentences that means spinning
+      silentChars: 12000  # reasoning this long with no output is a stall
+      maxEscalations: 3   # nudge, reflect, then restart
     summarizer:
       # provider / model   route the summary to a subagent; omit to build it locally
       timeoutMs: 60000     # deadline before falling back to the built-in summary
@@ -121,6 +127,21 @@ call itself, means nothing is being learned.
 going in circles, or repeating itself, the guard steers immediately rather than waiting for the call
 counter to reach its threshold. One nudge per turn.
 
+**Degenerate reasoning.** The model deliberating in circles without acting — no tool call at all, so
+nothing reaches the tool-result path and the pattern guard cannot see it. What happens instead is a
+thinking stream that grows without converging: the same conclusions restated, the same decision
+re-opened. Observed in practice at 18,000 and 25,000 characters of reasoning with no output.
+
+This escalates one stage per model call:
+
+1. Nudge it to finish the thought and respond.
+2. Reflect its own reasoning back — which sentences it kept repeating and how often, where it actually
+   got to, and an instruction to state a conclusion. Seeing the loop is what breaks it; a model cannot
+   judge its own repetition from inside.
+3. Restart the turn with a summary, as for a repeated tool call.
+
+The reflection is built from the stream itself, so no model call is involved and nothing can fail.
+
 **What it does not catch:** an agent doing the same *kind* of work with genuinely varying parameters —
 checking grounding for word after word, where each check is a different word and returns different
 content. Every call is unique, no fixed cycle exists, and the results legitimately differ. That is a
@@ -141,11 +162,11 @@ Tests run against the live plugin source with a stubbed LLM import:
 npm test
 ```
 
-40 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
+46 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
 detection, inbox preservation on cancel, registry caller resolution, settle ordering before the
 recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks,
-stall-info surfacing, and the self-reported-loop nudge. One test documents the semantic-similarity
-boundary explicitly.
+stall-info surfacing, the self-reported-loop nudge, degenerate-reasoning detection, and the
+reflection it produces. Two tests document the semantic-similarity boundary explicitly.
 
 To force a real loop end to end, run it in a throwaway profile rather than a live session — the
 guard's restart would cancel your own turn.
