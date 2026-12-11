@@ -163,6 +163,10 @@ Replayed against real sessions: 260 blocks caught in the looping session, with t
 recoverable in 257 of them.
 
 The system prompt carries an "Emitting a tool call" section stating that announcing is not calling.
+
+**Repeated assistant text.** A shape that defeated every call-based detector: the assistant text repeats verbatim while tool calls vary by timestamp or count. One session produced the same 772-character message 26 times across steps 59-85 of a single turn, cycling four "final summary" bash variants. The guard tracks distinct normalized text blocks in a capped history and steers once per block at the threshold.
+
+The detection runs after each stream completes, comparing the accumulated text against recent history. Short blocks (under 40 characters) are excluded to avoid flagging brief confirmations. Distinct messages never accumulate into a false positive.
 Sections are re-assembled at every step (`systemPrompt.assemble()` runs inside `preStep()`), so the
 reminder is present before deliberation begins rather than only after it fails.
 

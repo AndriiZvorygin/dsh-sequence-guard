@@ -942,6 +942,62 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   ok('statsfail: detection still journals when stats are unavailable', wroteToJournal > 0, `journal writes=${wroteToJournal}`);
 }
 
+// 39. The same assistant text produced again gets steered.
+{
+  const agent = makeAgent('textrep');
+  const registry = { 'agent-textrep': agent };
+  const agents = { get: (id) => registry[id], list: () => Object.values(registry) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, textRepetition: { enabled: true, minCount: 3 }, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  const msg = 'The relay setup is complete and verified. The phone connection issue is on the DSH Mobile app side. '
+    + 'To resolve it, open the app and sign in with the relay URL and password.';
+  const drive = async () => {
+    async function* chunks() { yield { type: 'text-delta', text: msg }; }
+    const out = stream('agent-textrep', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+    if (out) for await (const _ of out) { /* drain */ }
+  };
+
+  await drive(); // count 1 — no steer yet
+  await drive(); // count 2 — no steer yet
+  ok('textrep: two occurrences do not steer', agent.steered.length === 0, `steered=${agent.steered.length}`);
+  await drive(); // count 3 — steer
+  await sleep(20);
+  ok('textrep: the third occurrence steers', agent.steered.length === 1, `steered=${agent.steered.length}`);
+  const text = textOf(agent.steered[0]);
+  ok('textrep: the steer names the count', /3 times/.test(text), text.slice(0, 200));
+  ok('textrep: the steer says to end the turn', /end the turn/.test(text), text.slice(0, 200));
+
+  // A fourth occurrence does not steer again for the same text.
+  await drive();
+  await sleep(20);
+  ok('textrep: no repeat steer for the same text', agent.steered.length === 1, `steered=${agent.steered.length}`);
+}
+
+// 40. Different text blocks do not accumulate into a false positive.
+{
+  const agent = makeAgent('textvaried');
+  const registry = { 'agent-textvaried': agent };
+  const agents = { get: (id) => registry[id], list: () => Object.values(registry) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, textRepetition: { enabled: true, minCount: 3 }, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  const drive = async (t) => {
+    async function* chunks() { yield { type: 'text-delta', text: t }; }
+    const out = stream('agent-textvaried', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+    if (out) for await (const _ of out) { /* drain */ }
+  };
+  await drive('First observation: the dispatch table needs a new entry for the codec.');
+  await drive('Second observation: the grammar file is missing a plural form.');
+  await drive('Third observation: the index needs rebuilding after these changes.');
+  await sleep(20);
+  ok('textvaried: distinct messages never steer', agent.steered.length === 0, `steered=${agent.steered.length}`);
+}
+
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

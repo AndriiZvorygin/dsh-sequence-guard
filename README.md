@@ -90,6 +90,9 @@ Every field is optional; these are the defaults.
     narration:
       enabled: true       # detect announcing a call without emitting it
       minCount: 5         # announcements in one stream before steering
+    textRepetition:
+      enabled: true       # detect the same assistant message produced again
+      minCount: 3         # occurrences of one message before steering
     reasoning:
       enabled: true       # detect degenerate thinking loops
       minChars: 4000      # below this, thinking is too short to judge
@@ -248,6 +251,8 @@ the model described from its own prose — `read(file_path="...")` written out i
 showing it back verbatim. The system prompt also states plainly that announcing is not calling, since
 sections are re-assembled at every step and the reminder is present before deliberation starts.
 
+**Repeated assistant text.** The agent produces the same message over and over while tool calls vary by timestamp or count, so no call-based detector fires. One session was measured with the same 772-character message produced 26 times across steps 59-85 of a single turn while cycling four "final summary" bash variants. The guard tracks distinct text blocks and steers once per block when it reaches the threshold.
+
 **What it does not catch:** an agent doing the same *kind* of work with genuinely varying parameters —
 checking grounding for word after word, where each check is a different word and returns different
 content. Every call is unique, no fixed cycle exists, and the results legitimately differ. That is a
@@ -268,7 +273,7 @@ Tests run against the live plugin source with a stubbed LLM import:
 npm test
 ```
 
-97 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
+109 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
 detection, inbox preservation on cancel, registry caller resolution, settle ordering before the
 recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks,
 stall-info surfacing, the self-reported-loop nudge, degenerate-reasoning detection, and the
