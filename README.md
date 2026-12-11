@@ -87,6 +87,9 @@ Every field is optional; these are the defaults.
       minRepeat: 12       # such calls before the ladder starts
     selfReport:
       enabled: true       # steer when the agent says it is looping
+    narration:
+      enabled: true       # detect announcing a call without emitting it
+      minCount: 5         # announcements in one stream before steering
     reasoning:
       enabled: true       # detect degenerate thinking loops
       minChars: 4000      # below this, thinking is too short to judge
@@ -180,9 +183,10 @@ session's turns. The length rule is therefore off by default (`silentEnabled: fa
 
 ## Known limitations
 
-- **Narrating a call without making it** is not detected. A model can spend tens of thousands of
-  characters announcing "here it is, making the call" and never emit the tool call. No tool result
-  arrives, so nothing reaches the call counter; the reasoning rules only catch it if the text repeats.
+- **A steer cannot interrupt a stream in progress.** It lands at the next step boundary, so a block
+  already tens of thousands of characters deep finishes before the message arrives. The intervention
+  helps on the following step, not the current one. Only cancelling reaches mid-call, which is why the
+  restart path exists.
 - **Legitimate long deliberation** can look like a stall to any length-based heuristic, which is why
   detection keys on repetition instead.
 - The guard observes calls and results; it cannot tell whether a *different* approach would have worked.
@@ -233,6 +237,17 @@ This escalates one stage per model call:
 
 The reflection is built from the stream itself, so no model call is involved and nothing can fail.
 
+**Announcing a call without making it.** A distinct failure: the model deliberates about a tool call,
+says it will make it, and never emits it. No result arrives, so nothing reaches the call counter, and
+each announcement is rephrased rather than repeated — so neither exact-repeat nor restated-reasoning
+fires. One session was measured with 197 reasoning blocks containing five or more announcements, one
+reaching 48,268 characters across 21 of them, each ending mid-intent rather than on a result.
+
+The guard counts announcement phrases per stream and steers once at five or more, recovering the call
+the model described from its own prose — `read(file_path="...")` written out in the reasoning — and
+showing it back verbatim. The system prompt also states plainly that announcing is not calling, since
+sections are re-assembled at every step and the reminder is present before deliberation starts.
+
 **What it does not catch:** an agent doing the same *kind* of work with genuinely varying parameters —
 checking grounding for word after word, where each check is a different word and returns different
 content. Every call is unique, no fixed cycle exists, and the results legitimately differ. That is a
@@ -253,7 +268,7 @@ Tests run against the live plugin source with a stubbed LLM import:
 npm test
 ```
 
-92 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
+97 assertions cover the escalation ladder, repeating-sequence, tool-cycling and number-varying
 detection, inbox preservation on cancel, registry caller resolution, settle ordering before the
 recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout fallbacks,
 stall-info surfacing, the self-reported-loop nudge, degenerate-reasoning detection, and the

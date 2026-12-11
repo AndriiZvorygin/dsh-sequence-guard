@@ -149,15 +149,29 @@ The reflection is built from the stream itself: no model call, no cost, nothing 
 one stage advances per stream, so a single long stall does not walk the whole ladder before the agent
 has responded.
 
+**Announcing a call without making it.** A distinct failure with its own cause. The model deliberates
+about a tool call, announces it, and never emits it: no result arrives, so nothing reaches the call
+counter, and each announcement is rephrased rather than repeated, so neither exact-repeat nor
+restated-reasoning fires. One session was measured with 197 reasoning blocks containing five or more
+announcements, one reaching 48,268 characters across 21 separate announcements, each ending mid-intent
+rather than on a conclusion.
+
+`narrationCount()` counts announcement phrases per stream. At `minCount` (5) the guard steers once, and
+`announcedCall()` recovers the call from the model's own prose — shapes like `read(file_path="...")`
+written out in the reasoning — so the steer can name the exact call rather than describing the problem.
+Replayed against real sessions: 260 blocks caught in the looping session, with the described call
+recoverable in 257 of them.
+
+The system prompt carries an "Emitting a tool call" section stating that announcing is not calling.
+Sections are re-assembled at every step (`systemPrompt.assemble()` runs inside `preStep()`), so the
+reminder is present before deliberation begins rather than only after it fails.
+
 ## Limitations
 
-- **Narrating a call without making it is not detected.** A model can spend tens of thousands of
-  characters announcing "here it is, making the call" and never emit the tool call. One session was
-  measured with 197 reasoning blocks containing five or more such announcements, one reaching 48,268
-  characters across 21 separate announcements, each ending mid-intent rather than on a conclusion. No
-  tool result arrives, so nothing reaches the call counter, and the reasoning rules only catch it if
-  the text repeats itself. Detecting it needs a narration-density rule: intent statements accumulating
-  without execution.
+- **A steer cannot interrupt a stream in progress.** `preStep()` claims the inbox before each model
+  call and `step()` then runs that call to completion, so an injected message reaches the agent at the
+  next boundary — not mid-stream. A block already tens of thousands of characters deep finishes before
+  the steer arrives. Only `cancel()` reaches mid-call, which is why the restart path exists.
 - **Semantic similarity is out of scope.** An agent doing the same *kind* of work with genuinely
   varying parameters — checking grounding for word after word, where each check uses a different word
   and returns different content — is not detected. Every call is unique, no fixed cycle exists, and the
