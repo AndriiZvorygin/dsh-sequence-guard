@@ -832,6 +832,60 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
     !texts.some((t) => t.includes('restarting')), `steered=${texts.length}`);
 }
 
+// 35. Announcing a call without emitting it is caught and steered.
+{
+  const agent = makeAgent('narrate');
+  const registry = { 'agent-narrate': agent };
+  const agents = { get: (id) => registry[id], list: () => Object.values(registry) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, narration: { enabled: true, minCount: 5 }, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  // The real shape from the session: announcements with no tool call emitted.
+  const body = [
+    'OK. Outputting.', '', 'Final.', '', 'Let me make the call.', '',
+    'OK — outputting the tool call.', '', 'I am doing it now.', '',
+    'read(file_path="software-documentation/notes/strata/records/auto-rename.tsv")', '',
+    'Making the call.', '', 'Alright. Outputting.', '', 'OK. I am outputting the tool call.',
+  ].join('\n');
+  async function* chunks() {
+    for (let i = 0; i < body.length; i += 200) yield { type: 'reasoning-delta', text: body.slice(i, i + 200) };
+  }
+  const out = stream('agent-narrate', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+  if (out) for await (const _ of out) { /* drain */ }
+  await sleep(40);
+
+  const msg = textOf(agent.steered[0]);
+  ok('narrate: the announce-without-calling loop is caught', agent.steered.length > 0, `steered=${agent.steered.length}`);
+  ok('narrate: the steer says announcing is not calling', /Announcing is not calling/.test(msg), msg.slice(0, 250));
+  // The described call is recovered from the reasoning and shown back verbatim.
+  ok('narrate: the steer names the call it described',
+    /auto-rename\.tsv/.test(msg), msg.slice(0, 400));
+  ok('narrate: steered once per stream, not repeatedly', agent.steered.length === 1, `steers=${agent.steered.length}`);
+}
+
+// 36. Ordinary reasoning that mentions no announcement is not flagged.
+{
+  const agent = makeAgent('nounarrate');
+  const registry = { 'agent-nounarrate': agent };
+  const agents = { get: (id) => registry[id], list: () => Object.values(registry) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, narration: { enabled: true, minCount: 5 }, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  const calm = 'Let me consider the dispatch logic first, then check the grammar table. '
+    + 'The codec handles encoding separately, and the index needs rebuilding after that.';
+  async function* chunks() {
+    for (let i = 0; i < calm.length * 4; i += 200) yield { type: 'reasoning-delta', text: calm.slice(i % calm.length, (i % calm.length) + 200) };
+  }
+  const out = stream('agent-nounarrate', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+  if (out) for await (const _ of out) { /* drain */ }
+  await sleep(40);
+  ok('nounarrate: ordinary reasoning is not flagged', agent.steered.length === 0, `steered=${agent.steered.length}`);
+}
+
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
