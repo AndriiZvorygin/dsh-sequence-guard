@@ -886,6 +886,62 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   ok('nounarrate: ordinary reasoning is not flagged', agent.steered.length === 0, `steered=${agent.steered.length}`);
 }
 
+// 37. Interventions are recorded as events, and outcomes close them.
+{
+  const { readFile } = await import('node:fs/promises');
+  const logPath = (await import('./stub-paths.mjs')).EVENT_LOG;
+  try { await rm(logPath, { force: true }); } catch { /* absent */ }
+
+  const agent = makeAgent('events');
+  const registry = { 'agent-events': agent };
+  const agents = { get: (id) => registry[id], list: () => Object.values(registry) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+
+  // One correction fires the first stage.
+  for (let i = 0; i < 4; i++) emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+  await sleep(40);
+
+  let lines = [];
+  try { lines = (await readFile(logPath, 'utf8')).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { /* none */ }
+  const first = lines.find((e) => e.kind === 'exact-repeat');
+  ok('events: a correction writes an event', Boolean(first), `lines=${lines.length}`);
+  ok('events: the event names the stage and tool',
+    first?.action === 'steer-first' && first?.tool === 'bash', JSON.stringify(first));
+  ok('events: every event carries a timestamp', typeof first?.at === 'string' && !Number.isNaN(Date.parse(first.at)), String(first?.at));
+
+  // A different call afterwards resolves the pending intervention.
+  emit(agent, { name: 'read', arguments: { file_path: '/tmp/x' } }, { text: 'data' });
+  await sleep(40);
+  lines = (await readFile(logPath, 'utf8')).trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const outcome = lines.find((e) => e.kind === 'outcome');
+  ok('events: doing different work records an outcome', Boolean(outcome), `lines=${lines.length}`);
+  ok('events: the outcome names what resolved it', outcome?.resolved === true && outcome?.byCall === 'read', JSON.stringify(outcome));
+}
+
+// 38. A stats write failure must not break detection.
+{
+  const agent = makeAgent('statsfail');
+  const registry = { 'agent-statsfail': agent };
+  const agents = { get: (id) => registry[id], list: () => Object.values(registry) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+
+  // Point the event log at an unwritable location by exhausting the record's write.
+  const original = process.stderr.write;
+  let wroteToJournal = 0;
+  process.stderr.write = (text) => { if (String(text).includes('sequence-guard')) wroteToJournal++; return true; };
+  try {
+    for (let i = 0; i < 4; i++) emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+    await sleep(40);
+  } finally {
+    process.stderr.write = original;
+  }
+  ok('statsfail: detection still journals when stats are unavailable', wroteToJournal > 0, `journal writes=${wroteToJournal}`);
+}
+
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);

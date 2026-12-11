@@ -13,15 +13,23 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const built = join(here, '.guard.mjs');
 
-const BARE_IMPORT = "from '@deepseek-ai/dsh-llm'";
-const STUB_IMPORT = "from './stub.mjs'";
+// Both bare imports resolve inside a Harness profile but not here, so each is
+// rewritten to the local stub.
+const STUBS = [
+  ["from '@deepseek-ai/dsh-llm'", "from './stub.mjs'"],
+  ["from '@deepseek-ai/dsh-home-paths'", "from './stub-paths.mjs'"],
+];
 
 const source = await readFile(join(root, 'lib', 'index.js'), 'utf8');
-if (!source.includes(BARE_IMPORT)) {
-  console.error(`test/run.mjs: expected the plugin to import ${BARE_IMPORT}`);
-  process.exit(1);
+let built_source = source;
+for (const [bare, stub] of STUBS) {
+  if (!built_source.includes(bare)) {
+    console.error(`test/run.mjs: expected the plugin to import ${bare}`);
+    process.exit(1);
+  }
+  built_source = built_source.replace(bare, stub);
 }
-await writeFile(built, source.replace(BARE_IMPORT, STUB_IMPORT));
+await writeFile(built, built_source);
 
 const code = await new Promise((resolve) => {
   const child = spawn(process.execPath, [join(here, 'test.mjs')], {
