@@ -151,6 +151,13 @@ has responded.
 
 ## Limitations
 
+- **Narrating a call without making it is not detected.** A model can spend tens of thousands of
+  characters announcing "here it is, making the call" and never emit the tool call. One session was
+  measured with 197 reasoning blocks containing five or more such announcements, one reaching 48,268
+  characters across 21 separate announcements, each ending mid-intent rather than on a conclusion. No
+  tool result arrives, so nothing reaches the call counter, and the reasoning rules only catch it if
+  the text repeats itself. Detecting it needs a narration-density rule: intent statements accumulating
+  without execution.
 - **Semantic similarity is out of scope.** An agent doing the same *kind* of work with genuinely
   varying parameters — checking grounding for word after word, where each check uses a different word
   and returns different content — is not detected. Every call is unique, no fixed cycle exists, and the
@@ -163,6 +170,22 @@ has responded.
   intent.
 - **One guard per session.** If another loop-detection plugin is installed, both will observe the
   same repeats.
+
+## State lifecycle
+
+Guard state lives in a `WeakMap` keyed by agent instance, so it is per agent rather than per session
+and would otherwise be a lifetime total. Three resets keep escalation scoped to the episode that
+earned it:
+
+| Trigger | What clears |
+|---|---|
+| A result differs from the last one for a key | That key's stage, pattern count, pattern results and poll count |
+| Results changed within the trailing run | The run stops counting there, so a batch of distinct calls is not one run |
+| A stream passes `minChars` with no degenerate pattern | `reasoningStage` and `admitted` |
+
+The reasoning reset only fires above `minChars`. Judging an early delta of a fresh stream would see
+short text, conclude "no loop", and clear a legitimate escalation before the stall developed — that
+broke two tests before it was caught.
 
 ## Requirements
 

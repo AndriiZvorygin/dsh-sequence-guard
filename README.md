@@ -31,6 +31,24 @@ As a profile dependency, add to the profile's `package.json`:
 The bundle name is the package name — DSH resolves bundles by package name from `node_modules`, so
 `@local/...` scoped names will not match unless the package declares that scope.
 
+### Overriding config in a profile
+
+A profile's `cordis.patch.yml` can override settings. The row `id` is the plugin's **registered name**
+(`sequence-guard`), not the package name (`dsh-sequence-guard`):
+
+```yaml
+- id: sequence-guard
+  name: 'dsh-sequence-guard'
+  config:
+    summarizer:
+      provider: strata
+      model: qwen4-35b-a3b-ud-iq4-xs
+```
+
+**A mismatched `id` fails silently** — no error, no warning; the config simply never applies. The
+startup line prints the effective route, so `summarizer inherits the parent route` when you configured
+a route means the row did not bind.
+
 Or install from a local clone:
 
 ```bash
@@ -129,9 +147,45 @@ Each warning states the consequence and the alternatives, so the agent knows wha
 measured against rather than receiving a vague nudge. Declared `[poll]` calls are exempt at every
 stage — waiting for something to change is legitimate work, not a loop.
 
-Degenerate reasoning escalates separately, one stage per model call:
+The final warning carries the summary while the turn is still alive, so an agent that changes course
+here gets what it would have got from the restart without losing its in-flight work.
+
+### The ladder resets on progress
+
+Escalation state is cleared when a call starts producing different results:
+
+- A result that differs from the last one for a key clears that key's stage, pattern count and poll count.
+- The trailing-run count stops where results changed, so a long batch of distinct calls is not read as one run.
+- Reasoning resets when a stream grows past `minChars` and still shows no degenerate pattern.
+
+Without this the counters would be lifetime totals: an agent warned once would keep its stage position
+forever, and a pattern counted across hours of legitimate work would stay accumulated.
+
+### Degenerate reasoning
+
+Reasoning escalates separately, one stage per model call:
+
+1. Nudge it to finish the thought and respond.
+2. Reflect its own reasoning back — which sentences it kept repeating and how often, where it actually
+   got to, and an instruction to state a conclusion. Seeing the loop is what breaks it; a model cannot
+   judge its own repetition from inside.
+3. Restart the turn with a summary, as for a repeated tool call.
+
+The reflection is built from the stream itself, so no model call is involved and nothing can fail.
+
+**Length alone is not evidence.** Deep reasoning legitimately runs to tens of thousands of characters:
+one session measured a median block of 4,269 characters, p90 of 28,303 and a maximum of 311,457, with
+31% of blocks over a 12,000-character bar. Treating length as evidence restarted a third of that
+session's turns. The length rule is therefore off by default (`silentEnabled: false`).
 
 ## Known limitations
+
+- **Narrating a call without making it** is not detected. A model can spend tens of thousands of
+  characters announcing "here it is, making the call" and never emit the tool call. No tool result
+  arrives, so nothing reaches the call counter; the reasoning rules only catch it if the text repeats.
+- **Legitimate long deliberation** can look like a stall to any length-based heuristic, which is why
+  detection keys on repetition instead.
+- The guard observes calls and results; it cannot tell whether a *different* approach would have worked.
 
 ## What it detects
 
