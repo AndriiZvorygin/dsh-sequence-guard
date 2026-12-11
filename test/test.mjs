@@ -140,7 +140,8 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
     && s.state.started[0]?.agentOptions?.model === 'qwen4-35b-a3b-ud-iq4-xs', JSON.stringify(s.state.started[0]?.agentOptions));
   ok('explicit route: followup carries the model summary',
     s.agent.followups.length === 1 && textOf(s.agent.followups[0]).includes('SUMMARY FROM MODEL'));
-  ok('explicit route: child disposed', s.state.disposed === 1, `disposed=${s.state.disposed}`);
+  // Two summaries are requested: one for the final-warning steer, one for the restart.
+  ok('explicit route: both summaries disposed', s.state.disposed === 2, `disposed=${s.state.disposed}`);
   ok('explicit route: no error lines',
     !s.warns.some((w) => w.includes('failed') || w.includes('handling failed')), s.warns.join(' | '));
 }
@@ -148,12 +149,14 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
 // 2. Inherited route: no agentOptions at all.
 {
   const s = await scenario({ label: 'inherit', summarizer: { timeoutMs: 5000 } });
+  // Both activations inherit: neither sends agentOptions.
   ok('inherit route: no agentOptions is sent (inherits parent)',
-    s.state.started.length === 1 && s.state.started[0].agentOptions === undefined,
-    JSON.stringify(s.state.started[0]?.agentOptions));
+    s.state.started.length === 2 && s.state.started.every((c) => c.agentOptions === undefined),
+    JSON.stringify(s.state.started.map((c) => c.agentOptions)));
   ok('inherit route: followup carries the model summary',
     s.agent.followups.length === 1 && textOf(s.agent.followups[0]).includes('SUMMARY FROM MODEL'));
-  ok('inherit route: child disposed', s.state.disposed === 1);
+  // Two summaries are requested: one for the final-warning steer, one for the restart.
+  ok('inherit route: child disposed', s.state.disposed === 2, `disposed=${s.state.disposed}`);
 }
 
 // 3. Half-configured route falls back to inheritance.
@@ -636,7 +639,8 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   ok('ladder: first warning states the consequence', /turn will be stopped/.test(first), first.slice(0, 200));
   ok('ladder: first warning lists how to avoid it', /To avoid that/.test(first), first.slice(0, 300));
   const last = textOf(agent.steered[2]);
-  ok('ladder: final warning names the cancellation', /cancelled and restarted with a written summary/.test(last), last.slice(0, 250));
+  ok('ladder: final warning names the cancellation', /The next identical call stops your turn/.test(last), last.slice(0, 300));
+  ok('ladder: final warning carries the summary', /session log/.test(last), last.slice(0, 400));
 }
 
 // 27. An agent that changes course after a steer is never cancelled.
@@ -683,6 +687,48 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   ok('prompt: names reasoning as a possible cause', /reasoning going in circles/.test(prompt), prompt.slice(0, 300));
   ok('prompt: tells the summarizer not to assume', /do not assume a repeated tool call/.test(prompt), prompt.slice(0, 300));
 }
+
+// 30. Warnings name the pattern, not an internal identifier.
+{
+  // cycle-repeat: the warning must show the sequence of tool names.
+  const agent = makeAgent('cycledesc');
+  // Both agents resolve, so the second one's stream is attributed correctly.
+  const registry = { 'agent-cycledesc': agent };
+  const agents = { get: (id) => registry[id], list: () => Object.values(registry) };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, reasoning: { enabled: true, minChars: 500, repeatFraction: 0.35 }, summarizer: { enabled: false } });
+
+  // A repeating 2-call sequence: read then grep, five times over.
+  for (let i = 0; i < 10; i++) {
+    emit(agent, { name: 'read', arguments: { file_path: `f${i}.rs` } }, { text: 'a' });
+    emit(agent, { name: 'grep', arguments: { pattern: `p${i}` } }, { text: 'b' });
+  }
+  await sleep(40);
+  const msg = textOf(agent.steered[0]);
+  ok('cycle: warning names the sequence', /read → grep/.test(msg), msg.slice(0, 300));
+  ok('cycle: warning does not leak the internal identifier', !/cycle-repeat/.test(msg), msg.slice(0, 250));
+
+  // The reasoning nudge shows what is repeating, using a second agent on the
+  // same context so the stream waterfall is wired identically.
+  const agent2 = makeAgent('reasondesc');
+  registry['agent-reasondesc'] = agent2;
+  emit(agent2, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+  // Long enough to clear minChars, and one sentence repeated so the
+  // restated-reasoning rule fires.
+  const rep = 'The key insight is that grounding fails here. ';
+  async function* chunks2() {
+    for (let i = 0; i < 200; i++) yield { type: 'reasoning-delta', text: rep };
+  }
+  const out2 = stream('agent-reasondesc', () => ({ [Symbol.asyncIterator]: () => chunks2()[Symbol.asyncIterator]() }));
+  if (out2) for await (const _ of out2) { /* drain */ }
+  await sleep(40);
+  const rmsg = textOf(agent2.steered[0]);
+  ok('reasoning: nudge shows the repeated sentence', /grounding fails here/.test(rmsg),
+    JSON.stringify({ steered: agent2.steered.length, msg: (rmsg || '').slice(0, 200) }));
+  ok('reasoning: nudge gives a repeat count', /\(x\d+\)/.test(rmsg), rmsg.slice(0, 300));
+}
+
 
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
