@@ -730,6 +730,108 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
 }
 
 
+// 31. A changed result resets the ladder, so warnings are per episode.
+{
+  const agent = makeAgent('resetok');
+  const agents = { get: (id) => (id === 'agent-resetok' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+
+  // Three identical calls with an identical result: the first warning fires.
+  for (let i = 0; i < 4; i++) { emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'same' }); await tick(); }
+  ok('reset: warned on the repeat', agent.steered.length === 1, `steers=${agent.steered.length}`);
+
+  // Now the same call returns something DIFFERENT: that is progress, so the
+  // ladder must start over rather than staying at stage 1.
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'a new file appeared' });
+  await tick();
+
+  // Two more identical calls with the new result. Without a reset these would be
+  // treated as continuing the earlier run and escalate immediately.
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'a new file appeared' });
+  await tick();
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'a new file appeared' });
+  await tick();
+  ok('reset: a changed result restarts the ladder', agent.steered.length === 1,
+    `steers=${agent.steered.length} (expected still 1)`);
+  ok('reset: no cancellation from stale state', agent.cancelled.length === 0,
+    `cancels=${agent.cancelled.length}`);
+}
+
+// 32. An unchanged result keeps escalating — the reset must not mask a real loop.
+{
+  const agent = makeAgent('noreaset');
+  const agents = { get: (id) => (id === 'agent-noreaset' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, summarizer: { enabled: false } });
+
+  // Identical call, identical result, every time: the ladder must climb to a cancel.
+  for (let i = 0; i < 9; i++) { emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'same' }); await tick(); }
+  await sleep(80);
+  ok('noreaset: a genuinely stuck call still escalates to cancellation',
+    agent.cancelled.length === 1, `cancels=${agent.cancelled.length}`);
+}
+
+// 33. Number-varying counts reset when results change.
+{
+  const agent = makeAgent('patreset');
+  const agents = { get: (id) => (id === 'agent-patreset' ? agent : undefined), list: () => [] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, pattern: { enabled: true, minRepeat: 4 }, summarizer: { enabled: false } });
+
+  // Four near-identical calls, each with a DIFFERENT result: legitimate batch
+  // work. The pattern must not accumulate into a loop accusation.
+  for (let i = 0; i < 4; i++) {
+    emit(agent, { name: 'bash', arguments: { command: `cat file${i}` } }, { text: `distinct content ${i}` });
+    await tick();
+  }
+  ok('patreset: distinct results are not accused of looping',
+    !warns.some((w) => w.includes('number-varying')), warns.join(' | ').slice(0, 200));
+}
+
+// 34. Reasoning that recovers resets the reasoning ladder.
+{
+  const agent = makeAgent('reasonreset');
+  const agents = { get: (id) => (id === 'agent-reasonreset' ? agent : undefined), list: () => [] };
+  const registry = { 'agent-reasonreset': agent };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, stream } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { repeatThreshold: 3, reasoning: { enabled: true, minChars: 500, repeatFraction: 0.35 }, summarizer: { enabled: false } });
+  emit(agent, { name: 'bash', arguments: { command: 'ls' } }, { text: 'ok' });
+
+  const drive = async (text) => {
+    async function* chunks() {
+      for (let i = 0; i < text.length; i += 200) yield { type: 'reasoning-delta', text: text.slice(i, i + 200) };
+    }
+    const out = stream('agent-reasonreset', () => ({ [Symbol.asyncIterator]: () => chunks()[Symbol.asyncIterator]() }));
+    if (out) for await (const _ of out) { /* drain */ }
+  };
+
+  // A genuine stall escalates once.
+  const loop = 'OK, I think the key insight is that we cannot ground this word. ';
+  await drive(loop.repeat(30));
+  await sleep(20);
+  const afterStall = agent.steered.length;
+  ok('reasonreset: a stall escalates', afterStall > 0, `steered=${afterStall}`);
+
+  // Then the agent thinks productively — varied, long enough to be judged.
+  const topics = ['dispatch','grammar','codec','index','volume','spelling','frame','gate'];
+  const good = Array.from({ length: 60 }, (_, i) =>
+    `Aspect ${i}: the ${topics[i % 8]} behaves differently, and item ${i} adds a distinct observation.`).join(' ');
+  await drive(good);
+  await sleep(20);
+
+  // A fresh stall should start from stage 0 again, not jump to the restart rung.
+  await drive(loop.repeat(30));
+  await sleep(40);
+  const texts = agent.steered.map(textOf);
+  ok('reasonreset: recovery resets the ladder',
+    !texts.some((t) => t.includes('restarting')), `steered=${texts.length}`);
+}
+
 console.log(results.join('\n'));
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed === 0 ? 0 : 1);
