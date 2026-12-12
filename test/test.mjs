@@ -666,7 +666,9 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   ok('shape: repeated call gets call instructions', /use a different command or method/.test(callMsg), callMsg.slice(0, 300));
 
   const reasoningMsg = recoveryText('SUMMARY', { kind: 'reasoning' }, true, {});
-  ok('shape: reasoning restart does not mention a tool call', !/tool call/.test(reasoningMsg), reasoningMsg.slice(0, 250));
+  // The reasoning restart now mentions tool calls as a way to test hypotheses,
+  // per the wording change: acting via tool calls is a valid path even from a reasoning loop.
+  ok('shape: reasoning restart mentions tool calls as a hypothesis-testing path', /tool call/.test(reasoningMsg), reasoningMsg.slice(0, 250));
   ok('shape: reasoning says the reasoning looped', /your reasoning went in circles/.test(reasoningMsg), reasoningMsg.slice(0, 200));
   // Telling an agent that restated its thinking to "use a different command" is nonsense.
   ok('shape: reasoning gets conclusion instructions', /State the conclusion/.test(reasoningMsg), reasoningMsg.slice(0, 300));
