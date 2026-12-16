@@ -30,8 +30,9 @@ diverge, the platform note says which applies.
 
 ## Technical accuracy
 
-- Every number must trace to a measurement or a log. The sources table at the bottom of `POST.md` is
-  the record; if a claim is not in it, either add the source or cut the claim.
+- Every empirical number must trace to a measurement or a log. Distinguish those historical
+  measurements from implementation defaults (such as `repeatThreshold: 3` and `maxPolls: 80`). The
+  sources table at the bottom of `POST.md` is the record; if a claim is not in it, add a source or cut it.
 - Distinguish measured from reported. The 180+ tok/s figure comes from DSH's own session telemetry
   (`decodeTokens / decodeMs`) and aggregates across all providers in the session, so it is a floor.
   A direct benchmark of the same server measured 162–168 tok/s on 800-token generations. Do not present
@@ -39,14 +40,16 @@ diverge, the platform note says which applies.
 - State the 250W power limit as the author's configuration, not a verified measurement — NVML is not
   readable from this environment.
 - Do not claim the guard catches semantic loops. It catches exact repeats, repeating sequences,
-  number-varying patterns, and self-reported spirals. An agent doing genuinely varied work of the same
-  kind is still out of scope.
+  number-varying patterns, self-reported loops, degenerate reasoning, repeated assistant text, and
+  announced-but-unissued calls. An agent doing genuinely varied work of the same kind is still out of scope.
 - When describing detection, be precise about mechanism: digits collapse to a placeholder and the
   pattern counts across the whole turn; a pattern only fires when its results are alike too. Do not
   summarize this as "fuzzy matching" or "similarity detection".
-- Keep the escalation ladder exact: correction at `repeatThreshold + 1`, firm correction once more,
-  restart at `repeatThreshold + 3`. `[poll]` allows `maxPolls` repeats before one notice.
-- Report test counts from `npm test`, not from memory. Currently 40.
+- Keep the default exact-repeat ladder exact: first correction at call `repeatThreshold + 1`, firm
+  correction at `+2`, final warning at `+3`, and default cancellation/recovery at `+4` (7 calls with
+  the default threshold of 3). An unchanged result is required for the trailing run. `[poll]` allows
+  `maxPolls` repeats before one notice.
+- Report the test count from a current `npm test` run, not from memory; the suite changes over time.
 
 ## Honesty about limitations and bugs
 

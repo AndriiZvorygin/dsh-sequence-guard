@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Sequence guard",
-    "description": "Detects an agent stuck repeating one tool call, corrects it, and restarts the turn with a summary of what it had established instead of ending the session.",
+    "description": "Detects repeated tool calls, cycles, number-varying commands, repetitive reasoning or text, and announced-but-unissued calls. It steers first; persistent loops normally cancel the turn and queue a same-session handoff. A child summarizer model request is enabled by default and receives extracted session facts. Opt-in artifactsFirstRecovery recommends a manually created clean session. It cannot save unsaved work or create sessions; disable Sequence guard in Plugins to stop interventions.",
     "detail": "docs/DETAIL.md"
   }
 }

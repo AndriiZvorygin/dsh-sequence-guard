@@ -1,7 +1,7 @@
 {
   "name": "dsh-sequence-guard",
   "version": "0.1.0",
-  "description": "Detects an agent stuck repeating one tool call, corrects it, and restarts the turn with a summary instead of ending the session",
+  "description": "Detects stalled agent behavior across tool calls, reasoning, and repeated text, then steers or recovers the turn",
   "keywords": [
     "dsh",
     "dsh-plugin",

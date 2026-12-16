@@ -1,13 +1,13 @@
 # dsh-sequence-guard — launch post drafts
 
-Single post for a paid X account, plus a longer Reddit version. Every number is measured; sources
-are listed at the bottom.
+Single post for a paid X account, plus a longer Reddit version. Behavior and thresholds below reflect
+the current implementation; historical measurements are identified and sourced at the bottom.
 
 ---
 
 ## Version A — X post (paid, long-form)
 
-**TLDR: I run Qwen4-35B-A3B UD-IQ4_XS locally on a 250W RTX 3090 at 180+ tok/s. An agent looped 300 tool calls, so I wrote a guard that catches repeat patterns and restarts the turn with a summary instead of killing it: github.com/AndriiZvorygin/dsh-sequence-guard**
+**TLDR: I built a DSH plugin that detects repeated calls, reasoning loops, and other stalled-agent patterns. It steers first, then recovers the turn with a handoff instead of closing the session: github.com/AndriiZvorygin/dsh-sequence-guard**
 
 Qwen4-35B-A3B at UD-IQ4_XS, served locally through Strata on an RTX 3090 I downclock to 250W for longevity. DSH's own telemetry puts decode at 180+ tok/s — and that aggregates across every provider in the session, so it's a floor, not a peak.
 
@@ -19,13 +19,13 @@ It knew. It kept going anyway.
 
 That's the expensive part of agent loops. The agent isn't broken — it's working, spending tokens, producing nothing. Both obvious fixes are bad: kill the session and you lose completed work, or ignore it and burn hours.
 
-So I wrote dsh-sequence-guard. It watches the whole call sequence, not just individual calls. Four identical calls in a row get a correction; six restart the turn with a summary of what that turn had established. The session never ends — the inbox is kept, work stands, and the agent resumes on a fresh turn.
+So I wrote dsh-sequence-guard. It watches tool calls and results, but also reasoning and assistant text. With the default threshold, call 4 gets the first correction, call 5 a firmer one, call 6 the final warning, and call 7 cancels the turn and queues recovery. The session stays open and the inbox is kept; unsaved and in-flight work is not guaranteed to survive cancellation.
 
-The restart carries a hand-off note built from the agent's own session log: what it established, what was in progress, what to try instead — plus what the repeated call was waiting for and whether its last result already answered that. Built locally by default, no model call. Route it to a subagent if you want prose; if that fails the guard falls back and restarts anyway.
+The hand-off uses facts extracted from the session log. A summarizer subagent is enabled by default and inherits the parent model route unless configured otherwise; it receives extracted facts, not the full conversation. Disable it to use the built-in summary without an extra model request. If it fails or times out, recovery continues with the built-in facts.
 
-**Four shapes fire:**
+**Several detection shapes fire:**
 
-**Identical repeats.** Same tool, same arguments.
+**Identical repeats.** Same tool and arguments, with results that are not advancing.
 
 **Repeating sequences.** A cycle of two to five *different* calls that keeps recurring — `read a, write a, read b, write b` over and over fires even though no single call ever repeats identically. Rotating tool names across four cycles is caught separately. These steer once rather than restart, since reading and editing files in sequence is legitimate work.
 
@@ -35,13 +35,15 @@ The trap there is false positives: fetching fifty different credentials looks id
 
 **An agent that says it's looping.** When the assistant's text or reasoning admits to being stuck or going in circles, the guard steers immediately instead of waiting for the call counter. Reasoning counts too — a model with thinking on often notices the repetition there first.
 
-Legitimate waiting stays exempt: `[poll]` in a description allows 80 repeats before one notice, and agents learn the tag from the system prompt.
+Legitimate waiting stays exempt: `[poll]`, `[polling]`, `[wait]`, or `[waiting]` in the description or arguments bypasses the ordinary ladder and gets one notice at 80 repeats by default. The system prompt teaches `[poll]`.
+
+The guard also catches repetitive reasoning, repeated assistant text, and announced-but-unissued tool calls. These signals are heuristic and do not prove that the agent's intent is looping.
 
 **What it still doesn't catch:** an agent doing the same *kind* of work where every call genuinely differs — checking grounding for word after word, each returning different content. No fixed cycle, legitimately varied results. That's semantic similarity, a harder problem than sequence matching, and I left it out rather than ship something that pretends to solve it.
 
-**Why this pairing matters.** Quantized local models drift into repetition more readily than large frontier ones, and when they do you're burning your own electricity instead of someone else's API budget. Catching the loop in six calls instead of three hundred is the difference between a hiccup and an afternoon. If you're running a 24GB card locally, this is worth having.
+**Why this pairing matters.** Quantized local models drift into repetition more readily than large frontier ones, and when they do you're burning your own electricity instead of someone else's API budget. Catching a loop in seven unchanged calls instead of three hundred is the difference between a hiccup and an afternoon. If you're running a 24GB card locally, this is worth having.
 
-Verified by replaying real sessions: the 300-call loop now escalates through two corrections and one restart; 657 legitimate calls from a working session produce no false positives. Live evidence: `turn restarted with a summarizer summary (848 chars)`, agent resumed cleanly. Overnight journal: 22 detections, 3 restarts, zero sessions closed. 40 tests. MIT.
+Historical replay results and throughput figures below describe the specific runs cited in the source table; they are not a general accuracy or performance guarantee. Run `npm test` for the current suite. MIT.
 
 ## Version B — Reddit post (r/LocalLLaMA)
 
@@ -85,39 +87,41 @@ plugin that watches the whole sequence of tool results, not just individual call
 
 | Repeats in a row | Action |
 |---|---|
-| 4 | Short correction steered into the agent |
+| 4 | First correction |
 | 5 | Firmer correction |
-| 6 | Turn cancelled and restarted with a summary |
+| 6 | Final warning with handoff summary |
+| 7 | Turn cancelled; recovery handoff queued |
 | After that | That exact call refused for the next 40 tool calls |
 
-The session never ends. The restart keeps the inbox, so nothing in flight is lost, and the agent
-resumes on a fresh turn.
+The session does not end, and the inbox is kept. Cancellation can still lose unsaved or in-flight work.
 
 ### The restart summary
 
-When it restarts the turn, the plugin writes a hand-off note from facts extracted out of the agent's
-own session log: what that turn established, what was in progress when it stalled, and what to try
-instead. It also reports what the repeated call was *waiting for*, whether its last result already
-answered that, and one concrete next step.
+When it restarts the turn, the plugin builds a hand-off from facts extracted from the agent's own
+session log. The summarizer is prompted to explain what the turn established, where it stalled, and a
+next step; when available, it also reports what the repeated call was *waiting for* and whether its
+last result already answered that.
 
 That third part matters more than it sounds. Most loops are an agent waiting for something to change
 — a build, a server, a background job — and re-running the call to check. Telling it "your last
 result already answers this" breaks the pattern in a way that "stop repeating" does not.
 
-The summary is built locally from the session log by default: no model call, no cost, no network. You
-can route it to a subagent for prose quality instead, and if that fails or times out the guard falls
-back to the local version and restarts anyway. A broken summarizer never costs an agent its recovery.
+The handoff is based on facts extracted from the session log. A summarizer subagent is enabled by
+default and inherits the parent's LLM route unless an explicit provider/model pair is configured;
+only extracted facts, not the full conversation, are put in its prompt. Set `summarizer.enabled: false`
+to avoid the extra model request. Failure or timeout falls back to the built-in facts and recovery
+continues.
 
 ### Legitimate waiting is exempt
 
-Some repetition is correct behavior. Put `[poll]` at the start of a tool call's description and it may
-repeat up to 80 times before receiving one notice. The plugin adds a system prompt section teaching
-agents the tag, so they learn it without reading docs.
+Some repetition is correct behavior. `[poll]` (also `[polling]`, `[wait]`, or `[waiting]`) in a
+description or arguments bypasses the ordinary ladder and gets one notice at the configured limit
+(80 by default). The plugin adds a system prompt section teaching `[poll]`.
 
 ### What it catches
 
-**Identical repeats.** Same tool name plus same arguments. Four in a row trigger a correction; six
-restart the turn with a summary of what that turn had established.
+**Identical repeats.** Same tool name plus same arguments and unchanged results. Four calls trigger
+the first correction; the seventh triggers default recovery if the loop continues.
 
 **Repeating sequences.** A cycle of two to five *different* calls that keeps recurring inside the
 tracking window fires too — `read a, write a, read b, write b` over and over gets caught even though no
@@ -144,8 +148,9 @@ going in circles, or repeating itself, the guard steers immediately rather than 
 counter to reach its threshold. Reasoning is watched as well as text — a model with thinking on often
 notices the repetition there first, and models that emit no reasoning simply never match on it.
 
-Legitimate waiting stays exempt: `[poll]` at the start of a description allows 80 repeats before one
-notice, and the plugin teaches agents the tag through the system prompt so they learn it unprompted.
+The guard also detects degenerate reasoning, repeated assistant text, and multiple announcements of a
+tool call without actually emitting it. These all steer or follow the configured recovery path; they
+are not proof that the agent's intent is semantically repetitive.
 
 ### What it still doesn't catch
 
@@ -163,15 +168,16 @@ exact-repeat detection. That falls out of exact matching rather than being a bug
 
 ### Why local models matter here
 
-This runs on strata/qwen4-35b-a3b-ud-iq4-xs — Qwen4-35B-A3B at UD-IQ4_XS quantization, served locally
-through [Strata](https://github.com/alesha-pro/Strata) on an RTX 3090 downclocked to 250W for
-longevity. DSH's own telemetry puts decode at 180+ tok/s, and that figure aggregates across every
-provider in the session, so it's a floor rather than a peak.
+In the profile used for this test, the parent route was strata/qwen4-35b-a3b-ud-iq4-xs — Qwen4-35B-A3B
+at UD-IQ4_XS quantization, served locally through [Strata](https://github.com/alesha-pro/Strata) on
+an RTX 3090 downclocked to 250W for longevity. DSH's own telemetry puts decode at 180+ tok/s, and
+that figure aggregates across every provider in the session, so it's a floor rather than a peak. The
+plugin itself inherits the parent route by default; Strata is not a dependency.
 
 A quantized local model is exactly where loop guards pay off. Small models drift into repetition more
 readily than large frontier ones, and when they do you're burning your own electricity instead of
-someone else's API budget. Catching the loop in six calls instead of three hundred is the difference
-between a hiccup and an afternoon.
+someone else's API budget. Catching the loop in seven unchanged calls instead of three hundred is the
+difference between a hiccup and an afternoon.
 
 ### Verified behavior
 
@@ -179,7 +185,7 @@ Replaying real sessions through the guard:
 
 | Session | Result |
 |---|---|
-| The 300-call loop | Escalates through two corrections, then one restart |
+| The 300-call loop | Current default ladder: three interventions, then one restart |
 | 657 legitimate calls from a working session | No false positives |
 
 Getting there took two fixes worth mentioning. My first implementation fired **124 restarts** on the
@@ -187,22 +193,20 @@ loop instead of one, because it re-triggered on every subsequent call rather tha
 escalation ladder. And my first false-positive test was invalid — I extracted tool results with the
 wrong field name, so every result came back empty and the guard looked clean for the wrong reason.
 
-Live evidence from forced-loop tests:
+An archived forced-loop test from an earlier build:
 
 ```
 [sequence-guard] turn restarted with a summarizer summary (848 chars)
 ```
 
-and the agent resumed cleanly, correctly reporting that it had been restarted and diagnosing that the
-probe stopped at 6 of 9 runs because the guard refused further identical calls.
+and the agent resumed. The old probe's stopping count predates the current default threshold and should
+not be used to describe current escalation timing.
 
 Overnight journal evidence: 22 exact-repeat detections, 3 turn restarts, zero sessions closed.
 
-Ships with 40 assertions covering the escalation ladder, repeating-sequence, tool-cycling and
-number-varying detection, inbox preservation on cancel, registry caller resolution, settle ordering
-before the recovery append, `[poll]` exemption, refusal windows, summarizer failure and timeout
-fallbacks, stall-info surfacing, and the self-reported-loop nudge. MIT licensed, no dependencies beyond
-the harness.
+The current test suite covers the escalation ladder, pattern detectors, recovery ordering,
+summarizer fallbacks, and artifacts-first behavior; run `npm test` for its current count. MIT licensed,
+no dependencies beyond the harness.
 
 ## Sources for every claim above
 
@@ -215,7 +219,7 @@ the harness.
 | Agent diagnosed its own restart | `headless-085559.log` closing report |
 | 300-call loop caught after the fix | Replay of the real session: 2 corrections then 1 restart |
 | No false positives on real work | Replay of 657 calls from a working session |
-| 40 tests passing | `dsh-sequence-guard && npm test` |
+| Current tests | `dsh-sequence-guard && npm test` (count changes as the suite evolves) |
 | Dictionary: unique senses, WordNet mapping | `pyac/software-documentation/design-specification/pyac-vliw-dictionary.md:475` — "equal English surfaces do not merge distinct senses" |
 
 ## Notes before posting

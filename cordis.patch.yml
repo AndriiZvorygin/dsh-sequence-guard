@@ -2,9 +2,9 @@
     - id: sequence-guard
       name: 'dsh-sequence-guard'
       config:
-        # An undeclared exact repeat is corrected at repeatThreshold + 1 calls
-        # in a row, corrected firmly once more, and at repeatThreshold + 3 the
-        # turn is restarted with a summary. A call whose description carries
+        # An unchanged exact repeat is corrected at repeatThreshold + 1 calls,
+        # corrected firmly and finally warned on the next two calls, then at
+        # repeatThreshold + 4 the turn is recovered. A call whose description carries
         # [poll] may repeat up to maxPolls times before one notice.
         windowSize: 30
         repeatThreshold: 3
