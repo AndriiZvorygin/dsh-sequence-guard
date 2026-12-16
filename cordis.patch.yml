@@ -52,3 +52,9 @@
         # summary of the turn instead.
         summarizer:
           timeoutMs: 60000
+        # Experimental, opt-in alternative to transcript summaries at final recovery.
+        # It recommends a separate clean session in the same workspace, inspecting
+        # saved code/logs without importing this transcript; it does not create or
+        # transfer ownership of that session.
+        artifactsFirstRecovery:
+          enabled: false

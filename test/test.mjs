@@ -2,7 +2,7 @@
 // authenticates a caller: startActivation() rejects any parent that is not the
 // exact live instance held in the agents registry (dsh-subagent/lib/index.js:3024).
 import { readFile } from 'node:fs/promises';
-import { apply, turnFacts as turnFactsFor, recoveryText } from './.guard.mjs';
+import { apply, turnFacts as turnFactsFor, recoveryText, restartTurn } from './.guard.mjs';
 
 let passed = 0;
 let failed = 0;
@@ -25,7 +25,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function makeAgent(id) {
   const agent = {
     id,
-    session: { id, header: { origin: 'root' }, isOwnSeq: () => false, log: [] },
+    session: { id, header: { origin: 'root', cwd: '/workspace/project' }, isOwnSeq: () => false, log: [] },
+    model: {
+      current: () => ({ provider: 'test-provider', model: 'test-model', reasoningEffort: 'high' }),
+      select() {},
+    },
     phase: { kind: 'working' },
     steered: [], cancelled: [], followups: [],
     steer(msg) { this.steered.push(msg); },
@@ -641,6 +645,53 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   const last = textOf(agent.steered[2]);
   ok('ladder: final warning names the cancellation', /The next identical call stops your turn/.test(last), last.slice(0, 300));
   ok('ladder: final warning carries the summary', /session log/.test(last), last.slice(0, 400));
+}
+
+// Artifacts-first recovery is opt-in and gives a clean-session handoff without creating an unmanaged agent.
+{
+  const agent = makeAgent('fresh-recovery');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined), list: () => [agent] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, emit, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, {
+    repeatThreshold: 3,
+    summarizer: { enabled: false },
+    artifactsFirstRecovery: { enabled: true },
+  });
+  for (let i = 0; i < 7; i++) {
+    emit(agent, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same output' });
+    await tick();
+  }
+  await sleep(80);
+  const handoff = textOf(agent.steered.at(-1));
+  ok('artifacts-first: recommends a fresh session without compacting', /Start a fresh session manually/.test(handoff)
+    && /Do not compact or summarize/.test(handoff), handoff.slice(0, 300));
+  ok('artifacts-first: directs inspection of saved code and records', /current diff\/status/.test(handoff)
+    && /durable experiment records/.test(handoff), handoff.slice(0, 300));
+  ok('artifacts-first: warns against dropping session before artifact check', /Do not discard this session/.test(handoff), handoff.slice(-300));
+  ok('artifacts-first: avoids summarizing worn transcript', warns.some((line) => line.includes('no new session was created'))
+    && !warns.some((line) => line.includes('built-in summary')), warns.join(' | ').slice(-400));
+  ok('artifacts-first: does not cancel the current session', agent.cancelled.length === 0,
+    `cancelled=${agent.cancelled.length}`);
+}
+
+// Standalone recovery restart path also offers the clean-session handoff after settlement.
+{
+  const agent = makeAgent('fresh-reasoning-recovery');
+  const agents = { get: (id) => (id === agent.id ? agent : undefined), list: () => [agent] };
+  const { subagents } = makeSubagents({ agent });
+  const { ctx, warns } = makeCtx({ agents, subagents, summarizer: { enabled: false } });
+  apply(ctx, { summarizer: { enabled: false }, artifactsFirstRecovery: { enabled: true } });
+  const record = { patterns: new Map() };
+  await restartTurn(ctx, agent, record, {
+    summarizer: { enabled: false },
+    artifactsFirstRecovery: { enabled: true },
+  }, (line) => warns.push(line), undefined, 'degenerate reasoning', 'reasoning');
+  ok('artifacts-first reasoning: waits for settlement before followup', agent.phase.kind === 'idle'
+    && agent.followups.length === 1, `phase=${agent.phase.kind}, followups=${agent.followups.length}`);
+  const handoff = textOf(agent.followups[0]);
+  ok('artifacts-first reasoning: does not carry transcript summary', /Start a fresh session manually/.test(handoff)
+    && !/SUMMARY FROM MODEL/.test(handoff), handoff.slice(0, 300));
 }
 
 // 27. An agent that changes course after a steer is never cancelled.

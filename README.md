@@ -64,8 +64,11 @@ profile and survives restart.
 |---|---|
 | 4 | Short correction steered into the agent |
 | 5 | Firmer correction |
-| 6 | Turn cancelled and restarted with a summary of what that turn established |
+| 6 | Turn cancelled and restarted with a summary of what that turn established (default) |
 | After that | That exact call refused for the next 40 tool calls |
+
+With the opt-in `artifactsFirstRecovery` setting described below, the final recovery point instead
+recommends a clean session in the same workspace and does not cancel the current session.
 
 Legitimate waiting is exempt: put `[poll]` at the start of a tool call's `description` and it may
 repeat up to 80 times before one notice. The guard adds a system prompt section teaching agents the
@@ -103,7 +106,16 @@ Every field is optional; these are the defaults.
     summarizer:
       # provider / model   route the summary to a subagent; omit to build it locally
       timeoutMs: 60000     # deadline before falling back to the built-in summary
+    artifactsFirstRecovery:
+      enabled: false      # recommend a clean, separate session instead of summarizing the worn transcript
 ```
+
+When `artifactsFirstRecovery.enabled` is true, the final recovery point recommends starting a
+separate session in the same workspace and inspecting durable code, experiment records, and test
+results without importing the old transcript. It does **not** create or take ownership of that
+session: the guard has no safe UI/inbox handoff API. The existing session is kept (and is not
+cancelled on the exact-repeat path), so confirm that important work is saved before leaving it.
+The default remains the existing same-session recovery.
 
 `pattern.minRepeat` counts across the whole turn rather than the sliding window, because a counter
 incremented hundreds of times never has that many calls in view at once. The result-variance test is
