@@ -36,6 +36,20 @@ The restarted turn receives the still-pending inbox and the recovery message. Th
 
 The guard recognizes `[poll]`, `[polling]`, `[wait]`, or `[waiting]` in the tool description or arguments. Such calls bypass the ordinary repeat ladder. At `maxPolls` (80 by default), the guard sends one notice for that exact poll call. The system prompt also explains how to mark a legitimate poll.
 
+## Benchmark
+
+A small A/B comparison ran three task shapes twice per condition on a local GPU (Qwen4-35B-A3B, 300 s cap per run, fresh workspace each run). The only difference between conditions is the guard.
+
+| Task shape | Guard off | Guard on |
+|---|---|---|
+| Poll a file that never changes | 85 and 349 identical calls; both hit the cap without finishing | Steered at call 4; the agent switched to `[poll]`-declared calls and finished all 30 polls in 18 s |
+| Sanctioned repetition (9 identical calls) | Ran the full loop (6–9 calls) | Steered at call 4; the agent stopped at 4–5 calls |
+| Baseline multi-step task | Did the work but hit the cap both runs | Completed both runs in ~2 minutes |
+
+The poll row is the point: unguarded, the agent loops forever on an unchanged file; one correction pushes it to declare its polling, which the exemption then allows, and the task completes. Exact-repeat did not misfire on the baseline task, and the nudges did not block legitimate work.
+
+Two runs per shape on a shared GPU are indicative, not statistical, and the guard is not a guarantee — in one guarded poll run the agent stalled in reasoning and still hit the cap. The guard also intervenes on repetition whether or not it was sanctioned, which is intended for a loop detector.
+
 ## Install
 
 In the DeepSeek Harness Web GUI, open **Plugins** → **Add plugin** and point it at this repository.
