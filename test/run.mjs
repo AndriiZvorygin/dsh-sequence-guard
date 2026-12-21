@@ -32,8 +32,8 @@ built_source = built_source.replace(bare, stub);
 // Expose the recovery function for direct testing of its cancel/settle/followup
 // ordering without widening the production API.
 built_source = built_source.replace(
-  'async function restartTurn(ctx, agent, record, cfg, warn, stalledKey, reason, kind = \'call\') {',
-  'export async function restartTurn(ctx, agent, record, cfg, warn, stalledKey, reason, kind = \'call\') {',
+  'async function restartTurn(ctx, agent, record, cfg, warn, stalledKey, reason, kind = \'call\', journal = {}) {',
+  'export async function restartTurn(ctx, agent, record, cfg, warn, stalledKey, reason, kind = \'call\', journal = {}) {',
 );
 await writeFile(built, built_source);
 

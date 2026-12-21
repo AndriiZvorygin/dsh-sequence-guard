@@ -58,9 +58,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Build a fake agent plus a registry that returns the exact live instance. */
 function makeAgent(id) {
+  // The guard attributes rows to `agent.session.id`; fixtures key their registries
+  // by the same id, so normalize here once.
+  const fullId = id.startsWith('agent-') ? id : `agent-${id}`;
   const agent = {
-    id,
-    session: { id, header: { origin: 'root', cwd: '/workspace/project' }, isOwnSeq: () => false, log: [] },
+    id: fullId,
+    session: { id: fullId, header: { origin: 'root', cwd: '/workspace/project' }, isOwnSeq: () => false, log: [] },
     model: {
       current: () => ({ provider: 'test-provider', model: 'test-model', reasoningEffort: 'high' }),
       select() {},
@@ -163,12 +166,11 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
     JSON.stringify(outcomes.map((e) => e.action)));
 }
 
-// 1b. Full exact-repeat restart: the companion restart/cancel row (lib/index.js
-// :1258) carries NO loopKey and unconditionally replaces the pending slot set
-// by the exact-repeat row (:1230). Outcome conditions (:853-867) require
-// pending.loopKey, so no outcome is ever recorded after a restart — even when
-// the agent does different work afterwards. CURRENT: restart is an outcome-
-// blind intervention.
+// 1b. Full exact-repeat restart: the companion restart/cancel row carries no
+// loop handle and no longer takes the pending slot, so the restart row it
+// accompanies IS resolvable. The follow-up different work resolves it; the
+// companion itself stays uncorrelated. CURRENT: the companion no longer blinds
+// outcome accounting.
 {
   await resetLog();
   const agent = makeAgent('f2-b');
@@ -195,25 +197,44 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
   const cancelRow = lines.find((e) => e.kind === 'restart');
   ok('CURRENT 1b: the companion restart/cancel row carries NO loopKey',
     cancelRow?.action === 'cancel' && !('loopKey' in (cancelRow ?? {})), JSON.stringify(cancelRow));
-  ok('CURRENT 1b: no outcome is ever recorded after the restart',
-    !lines.some((e) => e.kind === 'outcome'),
+  const outcomes = lines.filter((e) => e.kind === 'outcome');
+  ok('CURRENT 1b: the follow-up work resolves the restart row',
+    outcomes.some((e) => e.oid === erRestart.iv && e.resolved === true
+    && e.terminal === 'observed-change' && e.byCall === 'read'),
     JSON.stringify(lines.filter((e) => e.kind === 'outcome')));
+  ok('CURRENT 1b: the companion row itself is never credited with an outcome',
+    !outcomes.some((e) => e.oid === cancelRow?.iv),
+    JSON.stringify(outcomes));
   ok('CURRENT 1b: the turn was cancelled once and resumed once',
     agent.cancelled.length === 1 && agent.followups.length === 1,
     `cancels=${agent.cancelled.length} followups=${agent.followups.length}`);
-  ok('CURRENT 1b: the journal holds exactly the five ladder rows',
-    lines.length === 5
-    && lines.slice(0, 4).every((e) => e.kind === 'exact-repeat')
-    && lines[4].kind === 'restart',
+  // Ladder (3 steer rows), the recurrence outcome the restart call earns for
+  // steer-final, the restart row, the companion, and the restart's resolving
+  // outcome. The trailing read|grep run then earns a cycle-repeat steer on the
+  // residual cat-x sequence (pre-existing detection, now journaled) and its
+  // own observed-change outcome.
+  const aFinal = lines.find((e) => e.kind === 'exact-repeat' && e.action === 'steer-final');
+  ok('CURRENT 1b: the journal holds the ladder, the companion, and the resolving outcome',
+    lines[0].kind === 'exact-repeat' && lines[0].action === 'steer-first'
+    && lines[1].action === 'steer-firm' && lines[2].action === 'steer-final'
+    && lines[3].kind === 'outcome' && lines[3].terminal === 'recurrence' && lines[3].oid === aFinal.iv
+    && lines[4].kind === 'exact-repeat' && lines[4].action === 'restart'
+    && lines[5].kind === 'restart' && lines[5].action === 'cancel'
+    && lines[6].kind === 'outcome' && lines[6].oid === erRestart.iv,
     JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
+  ok('CURRENT 1b: the residual-run cycle row is journaled and closed like any other',
+    lines[7].kind === 'cycle-repeat' && Number.isInteger(lines[7].iv)
+    && lines[8]?.kind === 'outcome' && lines[8].oid === lines[7].iv
+    && lines[8].terminal === 'observed-change',
+    JSON.stringify(lines.slice(7).map((e) => `${e.kind}:${e.action ?? ''}`)));
 }
 
-// 1c. Cycle-repeat and pattern interventions are NEVER journaled: the
-// cycle-repeat steer (:1334-1351), the pattern stage-0 and stage-1 steers
-// (:1365-1389) and the pattern stage-2 restart (restartTurn default path,
-// :1407-1436, which has no recordEvent at all) only warn. CURRENT: detection
-// happens (warn lines) with zero journal rows, so these interventions have no
-// accounting at all.
+// 1c. Cycle-repeat and pattern interventions ARE journaled since F3: every
+// detector row carries an opaque iv and a session, and cycle rows close with
+// observed-change outcomes on the next call. The pattern ladder journals all
+// three rungs (steer-first, steer-firm, restart); with no call after the
+// restart there is nothing to close them, so no outcomes appear. CURRENT: the
+// accounting F3 adds, on top of unchanged enforcement.
 {
   await resetLog();
   const agent = makeAgent('f2-c1');
@@ -231,10 +252,22 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
   for (let round = 0; round < 5; round++) for (const c of cycle) emit(agent, c, { text: 'ok' });
   await sleep(60);
   ok('CURRENT 1c: the cycle-repeat intervention fires', warns.some((w) => w.includes('cycle-repeat')), warns.join(' | ').slice(0, 200));
-  ok('CURRENT 1c: cycle-repeat writes ZERO journal rows', (await readLog()).length === 0, `rows=${(await readLog()).length}`);
   // Surprise (CURRENT): the 4-call cycle also contains a 2-call subsequence
-  // (read→write), so BOTH cycle detectors steer once — tool-cycling (detectCycle,
-  // lib/index.js:1334-1351) and cycle-repeat — and neither is journaled.
+  // (read→write), so BOTH cycle detectors steer once — tool-cycling and
+  // cycle-repeat — and F3 journals each detector row exactly once here.
+  const lines = await readLog();
+  const cycleRows = lines.filter((e) => e.kind === 'cycle-repeat' || e.kind === 'tool-cycling');
+  ok('CURRENT 1c: each cycle detector journals exactly one row, with id and session',
+    cycleRows.length === 2
+    && cycleRows.some((e) => e.kind === 'tool-cycling')
+    && cycleRows.some((e) => e.kind === 'cycle-repeat')
+    && cycleRows.every((e) => e.action === 'steer' && Number.isInteger(e.iv)
+      && e.session === 'agent-f2-c1' && !('loopKey' in e)),
+    JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
+  ok('CURRENT 1c: each cycle row closes with an observed-change outcome',
+    lines.filter((e) => e.kind === 'outcome').length === 2
+    && lines.filter((e) => e.kind === 'outcome').every((e) => e.terminal === 'observed-change' && e.resolved === true),
+    JSON.stringify(lines.filter((e) => e.kind === 'outcome')));
   ok('CURRENT 1c: both cycle detectors steer once each; no cancel',
     agent.steered.length === 2 && agent.cancelled.length === 0,
     `steers=${agent.steered.length} cancels=${agent.cancelled.length}`);
@@ -255,9 +288,16 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
   await sleep(100);
   ok('CURRENT 1c: the number-varying intervention fires through all stages',
     warns.some((w) => w.includes('number-varying')), warns.join(' | ').slice(0, 200));
-  ok('CURRENT 1c: pattern stages 0/1/2 write ZERO journal rows (incl. the restart)',
-    (await readLog()).length === 0, `rows=${(await readLog()).length}`);
-  ok('CURRENT 1c: pattern stage 2 restarts without any journal record',
+  const lines = await readLog();
+  ok('CURRENT 1c: all three pattern stages journal exactly one row each',
+    lines.length === 3
+    && lines.map((e) => `${e.kind}:${e.action}`).join(',') === 'pattern:steer-first,pattern:steer-firm,pattern:restart'
+    && lines.every((e) => Number.isInteger(e.iv) && e.session === 'agent-f2-c2' && e.loopKey !== undefined),
+    JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
+  ok('CURRENT 1c: no outcome is recorded — the session ends at the restart',
+    !lines.some((e) => e.kind === 'outcome'),
+    JSON.stringify(lines.map((e) => e.kind)));
+  ok('CURRENT 1c: pattern stage 2 restarts (enforcement unchanged)',
     agent.steered.length === 2 && agent.cancelled.length === 1 && agent.followups.length === 1,
     `steers=${agent.steered.length} cancels=${agent.cancelled.length} followups=${agent.followups.length}`);
 }
@@ -490,16 +530,17 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
 // session ending without another observation. Asserts the current ladder
 // (steer-first → steer-firm → steer-final → restart at call 7), per-agent
 // isolation of the pending slot and loopKeys, and identifies the missing
-// outcome coverage: after the restart row wipes loopKey, the restart
-// intervention can NEVER be resolved in the journal, and exact-repeat/outcome
-// rows carry no session field, so rows of two agents are only separable by
-// loopKey. CURRENT: this is today's accounting, gaps included.
+// outcome coverage since F3: every intervention row carries an opaque iv and a
+// session, so agents are separable by session, not only by loopKey, and the
+// restart row IS resolvable. A's repeated cat-x after the restart is a
+// recurrence observation: it closes the restart row as unresolved (the loop
+// continued), which is the honest terminal class — not silence.
 {
   const label = {
     classification: 'CURRENT',
     expectedLadder: ['steer-first', 'steer-firm', 'steer-final', 'restart'],
     expectedCancels: 1,
-    missingOutcomeCoverage: 'restart interventions are never resolvable: the companion row drops loopKey.',
+    missingOutcomeCoverage: 'none since F3: the restart row is resolvable; recurrence closes it as unresolved.',
   };
   await resetLog();
   const agentA = makeAgent('agent-f2-r5a');
@@ -523,7 +564,9 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
   // Recurrence after steering: the same call keeps coming. done(4) already
   // marked, so the exact-repeat path returns early — silent, no second cancel,
   // no extra steer. (Checked before any later, different call, so no cycle
-  // detector can fire on the residual run.)
+  // detector can fire on the residual run.) Enforcement stays silent, but F3
+  // journals the observation: the recurrence closes the pending terminal rung
+  // (steer-final, then the restart row) as unresolved.
   for (let i = 0; i < 3; i++) {
     emit(agentA, { name: 'bash', arguments: { command: 'cat x' } }, { text: 'same' });
     await tick();
@@ -555,15 +598,21 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
   ok('CURRENT R5: B\'s interventions are isolated to B\'s own loopKey',
     bRows.length === 1 && bRows[0].kind === 'exact-repeat' && bRows[0].action === 'steer-first',
     JSON.stringify(bRows));
-  ok('CURRENT R5: B\'s steer IS resolved by different work; A\'s restart NEVER is',
-    lines.filter((e) => e.kind === 'outcome').length === 1
-    && lines.find((e) => e.kind === 'outcome')?.action === 'steer-first',
+  const aFinalRow = lines.find((e) => e.kind === 'exact-repeat' && e.action === 'steer-final' && e.session === 'agent-f2-r5a');
+  const aRestartRow = lines.find((e) => e.kind === 'exact-repeat' && e.action === 'restart' && e.session === 'agent-f2-r5a');
+  const bSteerRow = lines.find((e) => e.kind === 'exact-repeat' && e.action === 'steer-first' && e.session === 'agent-f2-r5b');
+  const outcomes = lines.filter((e) => e.kind === 'outcome');
+  ok('CURRENT R5: B\'s steer IS resolved by different work; A\'s terminal rungs close as recurrence',
+    outcomes.length === 3
+    && outcomes.some((e) => e.oid === bSteerRow.iv && e.terminal === 'observed-change' && e.resolved === true)
+    && outcomes.some((e) => e.oid === aFinalRow.iv && e.terminal === 'recurrence' && e.resolved === false)
+    && outcomes.some((e) => e.oid === aRestartRow.iv && e.terminal === 'recurrence' && e.resolved === false),
     JSON.stringify(lines.filter((e) => e.kind === 'outcome')));
-  ok('CURRENT R5: GAP — exact-repeat and outcome rows carry no session field (attribution only by loopKey)',
-    lines.filter((e) => e.kind === 'exact-repeat' || e.kind === 'outcome').every((e) => !('session' in e)),
-    JSON.stringify(lines.filter((e) => 'session' in e).map((e) => e.kind)));
-  ok('CURRENT R5: GAP — the restart intervention has no outcome coverage at all',
-    !lines.some((e) => e.kind === 'outcome' && e.detected === 'restart'),
+  ok('CURRENT R5: every intervention and outcome row carries its session',
+    lines.every((e) => typeof e.session === 'string'),
+    JSON.stringify(lines.filter((e) => typeof e.session !== 'string').map((e) => e.kind)));
+  ok('CURRENT R5: A\'s restart row is covered — closed by recurrence, not left silent',
+    outcomes.some((e) => e.oid === aRestartRow.iv),
     JSON.stringify(lines.filter((e) => e.kind === 'outcome')));
 }
 

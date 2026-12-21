@@ -7,16 +7,38 @@
  * looking at: what fires, how far up the ladder it gets, whether interventions
  * resolve, and where they do not.
  *
+ * Rows written since the outcome-accounting change carry an opaque correlation
+ * id (`iv`, referenced by outcomes through `oid`) and a session; older rows
+ * carry neither. The two generations cannot be correlated with each other, so
+ * they are reported separately and legacy rows are never counted as unknowns.
+ *
  * Usage:
- *   node tools/stats.mjs              # all recorded events
- *   node tools/stats.mjs --since 24h  # only the last 24 hours
- *   node tools/stats.mjs --json       # machine-readable output
+ *   node tools/stats.mjs                        # default journal, all events
+ *   node tools/stats.mjs --journal <path>       # an explicit journal file
+ *   node tools/stats.mjs --since 24h            # only the last 24 hours
+ *   node tools/stats.mjs --json                 # machine-readable output
  */
 
 import { readFileSync, existsSync } from 'node:fs';
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
-const LOG = dshHomePath('sequence-guard-events.jsonl');
+// Resolve the journal without importing @deepseek-ai/dsh-home-paths, so the
+// tool runs straight from the checkout. --journal overrides the location.
+function defaultLog() {
+  return join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'sequence-guard-events.jsonl');
+}
+
+function journalArg(argv) {
+  const index = argv.indexOf('--journal');
+  if (index === -1) return null;
+  const value = argv[index + 1];
+  if (!value || value.startsWith('--')) {
+    console.error('--journal expects a path to the event log');
+    process.exit(1);
+  }
+  return value;
+}
 
 /** Parse the `--since` window into a cutoff timestamp. */
 function sinceCutoff(argv) {
@@ -32,11 +54,11 @@ function sinceCutoff(argv) {
 }
 
 /** Read the log, skipping lines that are not valid JSON. */
-function readEvents(cutoff) {
-  if (!existsSync(LOG)) return null;
+function readEvents(cutoff, logPath) {
+  if (!existsSync(logPath)) return null;
   const events = [];
   let malformed = 0;
-  for (const line of readFileSync(LOG, 'utf8').split('\n')) {
+  for (const line of readFileSync(logPath, 'utf8').split('\n')) {
     if (!line.trim()) continue;
     let event;
     try {
@@ -66,40 +88,55 @@ function main() {
   const argv = process.argv.slice(2);
   const asJson = argv.includes('--json');
   const cutoff = sinceCutoff(argv);
-  const read = readEvents(cutoff);
+  const log = journalArg(argv) ?? defaultLog();
+  const read = readEvents(cutoff, log);
 
   if (read === null) {
-    console.log(`No event log at ${LOG}.`);
+    console.log(`No event log at ${log}.`);
     console.log('It is created on the first detection.');
     return;
   }
 
   const { events, malformed } = read;
+  // Generation split: an intervention carries an integer `iv` since the
+  // outcome-accounting change; an outcome names its intervention through an
+  // integer `oid`. Rows without them are legacy and cannot be correlated.
   const interventions = events.filter((e) => e.kind !== 'outcome');
+  const modernInterventions = interventions.filter((e) => Number.isInteger(e.iv));
+  const legacyInterventions = interventions.filter((e) => !Number.isInteger(e.iv));
   const outcomes = events.filter((e) => e.kind === 'outcome');
+  const modernOutcomes = outcomes.filter((e) => Number.isInteger(e.oid));
+  const legacyOutcomes = outcomes.filter((e) => !Number.isInteger(e.oid));
   const resolved = outcomes.filter((o) => o.resolved).length;
 
   // An intervention with no recorded outcome means the agent never did different
   // work afterwards — either the turn ended or it kept looping. That is the number
-  // worth watching, not the raw fire count.
+  // worth watching, not the raw fire count. Only modern rows can be correlated;
+  // legacy rows are reported as uncorrelatable and never counted as unknowns.
   const byKind = tally(interventions, (e) => e.kind);
   const byAction = tally(interventions, (e) => `${e.kind}/${e.action}`);
-  const restarts = interventions.filter((e) => e.action === 'restart' || e.action === 'cancel');
-  // Only the cancel record carries a summary source; count those and report the
-  // rest as unattributed rather than inventing a bucket.
+  // A restart is a ladder rung. The restart/cancel companion records the summary
+  // source of a restart, not a restart of its own, so it is not counted here.
+  const restarts = interventions.filter((e) => e.action === 'restart');
   const withSource = restarts.filter((e) => e.source);
   const summaries = tally(withSource, (e) => e.source);
+  const outcomeOids = new Set(outcomes.map((o) => o.oid));
+  const unknown = modernInterventions.filter((e) => !outcomeOids.has(e.iv)).length;
 
   if (asJson) {
     console.log(JSON.stringify({
-      log: LOG,
+      log,
       window: cutoff === null ? 'all' : `since ${new Date(cutoff).toISOString()}`,
       total: events.length,
       malformed,
       byKind: Object.fromEntries(byKind),
       byAction: Object.fromEntries(byAction),
-      outcomes: { recorded: outcomes.length, resolved },
+      interventions: interventions.length,
+      legacy: { interventions: legacyInterventions.length, outcomes: legacyOutcomes.length },
+      modern: { interventions: modernInterventions.length, outcomes: modernOutcomes.length },
       restarts: restarts.length,
+      unknown,
+      outcomeRate: { denominator: outcomes.length, resolved },
       summarySources: Object.fromEntries(summaries),
     }, null, 2));
     return;
@@ -108,7 +145,7 @@ function main() {
   const span = events.length > 0
     ? `${events[0].at} → ${events[events.length - 1].at}`
     : 'no events';
-  console.log(`Sequence guard events — ${LOG}`);
+  console.log(`Sequence guard events — ${log}`);
   console.log(`Window: ${cutoff === null ? 'all time' : `last ${argv[argv.indexOf('--since') + 1]}`}`);
   console.log(`Span:   ${span}`);
   if (malformed > 0) console.log(`(${malformed} malformed lines skipped)`);
@@ -131,8 +168,9 @@ function main() {
     console.log('  none recorded — no intervention was followed by different work');
   } else {
     const rate = Math.round((resolved / outcomes.length) * 100);
-    console.log(`  ${resolved}/${outcomes.length} interventions resolved (${rate}%)`);
-    console.log(`  ${interventions.length - outcomes.length} had no recorded follow-up`);
+    console.log(`  ${resolved}/${outcomes.length} outcomes resolved (${rate}%)`);
+    console.log(`  ${unknown} modern interventions had no terminal observation (unknown)`);
+    console.log(`  ${legacyInterventions.length} legacy interventions are uncorrelatable (no ids)`);
     if (resolvedByKind.length > 0) {
       console.log('  resolved by detection:');
       for (const [kind, count] of resolvedByKind) console.log(`    ${String(count).padStart(4)}  ${kind}`);

@@ -1,7 +1,7 @@
 // Stub harness for the sequence-guard summarizer. Mirrors how dsh-subagent
 // authenticates a caller: startActivation() rejects any parent that is not the
 // exact live instance held in the agents registry (dsh-subagent/lib/index.js:3024).
-import { readFile } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { apply, turnFacts as turnFactsFor, recoveryText, restartTurn } from './.guard.mjs';
 
 let passed = 0;
