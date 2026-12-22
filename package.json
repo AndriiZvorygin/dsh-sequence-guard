@@ -1,6 +1,6 @@
 {
   "name": "dsh-sequence-guard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Detects stalled agent behavior across tool calls, reasoning, and repeated text, then steers or recovers the turn",
   "keywords": [
     "dsh",
@@ -43,6 +43,6 @@
     "url": "https://github.com/AndriiZvorygin/dsh-sequence-guard.git"
   },
   "scripts": {
-    "test": "node test/run.mjs"
+    "test": "node test/run.mjs && node test/f2-fixtures.mjs && node test/f3-outcomes.mjs && node test/g1-g6.mjs && node test/g2-progress.mjs && node test/g3-recovery.mjs && node test/g5-context.mjs"
   }
 }
