@@ -405,18 +405,18 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
 
 // Replay 2. Four consecutive note variants, same task, same frozen progress
 // response. SYNTHETIC EXTENSION — this is NOT four identical historical calls;
-// it is a constructed shape. Characterization: today's guard misses it. The
-// four keys are distinct (text variants), so no exact repeat; the keys differ
-// in non-digit text, so the number-varying pattern cannot collapse them (and
-// even digit collapse would not help: 4 calls is below the default minRepeat
-// of 12); 4 calls is below the cycle window of 8. Frozen aggregate progress
-// alone does not prove a loop, so the fixture label expects NO intervention.
+// it is a constructed shape. The four keys are distinct (text variants), so
+// no exact repeat; the keys differ in non-digit text, so the number-varying
+// pattern cannot collapse them (and even digit collapse would not help: 4
+// calls is below the default minRepeat of 12); 4 calls is below the cycle
+// window of 8. G2: same task + note-only + frozen result is enough supporting
+// evidence for one advisory steering the agent toward the underlying work.
 {
   const label = {
-    classification: 'CURRENT / synthetic-extension — not four identical historical calls',
-    expectedGuardInterventions: 0,
+    classification: 'G2 — progress-aware advisory (was CURRENT: missed detection)',
+    expectedGuardInterventions: 1,
     expectedTaskCompleted: false,
-    note: 'Frozen aggregate progress alone does not prove a loop; today nothing detects this shape.',
+    note: 'Same task, note-only updates, frozen result: one advisory, no restart.',
   };
   await resetLog();
   const agent = makeAgent('f2-r2');
@@ -434,15 +434,15 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
   }
   await sleep(60);
 
-  ok('CURRENT R2: the simulated task stays in progress with four notes',
+  ok('G2 R2: the simulated task stays in progress with four notes',
     task.status === 'in-progress' && task.noteCount === 4, JSON.stringify(task));
-  ok('CURRENT R2: today the guard records ZERO interventions for this frozen-progress shape',
+  ok('G2 R2: the frozen-progress shape triggers exactly one advisory, no cancel',
     agent.steered.length === label.expectedGuardInterventions
     && agent.cancelled.length === 0
-    && (await readLog()).length === 0,
-    `steers=${agent.steered.length} rows=${(await readLog()).length}`);
-  ok('CURRENT R2: no detector even warns', !warns.some((w) => w.includes('repeated') || w.includes('number-varying') || w.includes('cycle')),
-    warns.join(' | ').slice(0, 200));
+    && (await readLog()).some((r) => r.kind === 'progress' && r.rule === 'note-only-updates'),
+    `steers=${agent.steered.length} rows=${JSON.stringify((await readLog()).map((r) => [r.kind, r.rule]))}`);
+  ok('G2 R2: the advisory points at the underlying work',
+    /underlying work/i.test(textOf(agent.steered[0])), textOf(agent.steered[0]).slice(0, 200));
 }
 
 // Replay 3. Four distinct file targets with identical success acknowledgments,
