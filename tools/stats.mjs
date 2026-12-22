@@ -98,15 +98,15 @@ function main() {
   }
 
   const { events, malformed } = read;
-  // Generation split: an intervention carries an integer `iv` since the
-  // outcome-accounting change; an outcome names its intervention through an
-  // integer `oid`. Rows without them are legacy and cannot be correlated.
+  // Generation split: an intervention carries an opaque `iv` since the
+  // outcome-accounting change; an outcome names its intervention through
+  // an `oid`. Rows without them are legacy and cannot be correlated.
   const interventions = events.filter((e) => e.kind !== 'outcome');
-  const modernInterventions = interventions.filter((e) => Number.isInteger(e.iv));
-  const legacyInterventions = interventions.filter((e) => !Number.isInteger(e.iv));
+  const modernInterventions = interventions.filter((e) => e.iv !== undefined);
+  const legacyInterventions = interventions.filter((e) => e.iv === undefined);
   const outcomes = events.filter((e) => e.kind === 'outcome');
-  const modernOutcomes = outcomes.filter((e) => Number.isInteger(e.oid));
-  const legacyOutcomes = outcomes.filter((e) => !Number.isInteger(e.oid));
+  const modernOutcomes = outcomes.filter((e) => e.oid !== undefined);
+  const legacyOutcomes = outcomes.filter((e) => e.oid === undefined);
   const resolved = outcomes.filter((o) => o.resolved).length;
 
   // An intervention with no recorded outcome means the agent never did different
@@ -136,7 +136,10 @@ function main() {
       modern: { interventions: modernInterventions.length, outcomes: modernOutcomes.length },
       restarts: restarts.length,
       unknown,
-      outcomeRate: { denominator: outcomes.length, resolved },
+      // The denominator is every modern intervention, not just the ones
+      // with an outcome: reporting resolved/outcomes alone makes an
+      // intervention nobody ever observed look like a 100% resolution rate.
+      outcomeRate: { denominator: modernInterventions.length, resolved, unknown },
       summarySources: Object.fromEntries(summaries),
     }, null, 2));
     return;
@@ -164,11 +167,11 @@ function main() {
 
   const resolvedByKind = tally(outcomes.filter((o) => o.resolved), (o) => o.detected);
   console.log('\nOutcomes:');
-  if (outcomes.length === 0) {
-    console.log('  none recorded — no intervention was followed by different work');
+  if (modernInterventions.length === 0) {
+    console.log('  none recorded — no modern intervention was followed by different work');
   } else {
-    const rate = Math.round((resolved / outcomes.length) * 100);
-    console.log(`  ${resolved}/${outcomes.length} outcomes resolved (${rate}%)`);
+    const rate = Math.round((resolved / modernInterventions.length) * 100);
+    console.log(`  ${resolved}/${modernInterventions.length} modern interventions resolved (${rate}%)`);
     console.log(`  ${unknown} modern interventions had no terminal observation (unknown)`);
     console.log(`  ${legacyInterventions.length} legacy interventions are uncorrelatable (no ids)`);
     if (resolvedByKind.length > 0) {

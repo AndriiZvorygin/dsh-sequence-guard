@@ -153,6 +153,8 @@ On the exact-repeat path this recommendation replaces cancellation: the current 
 
 For detector details, state lifecycle, and summary inputs, see [the technical reference](docs/TECHNICAL.md).
 
+For delegating work to subagents, see [the subagent execution contract](docs/SUBAGENT-CONTRACT.md): an assignment template and worker-side rules that keep delegation execution-oriented.
+
 ## Development
 
 The test runner exercises the plugin source with stubs for imports only available inside DSH:

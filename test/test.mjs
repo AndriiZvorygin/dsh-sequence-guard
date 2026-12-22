@@ -320,12 +320,14 @@ async function scenario({ label, summarizer, behaviour = 'ok', delay = 0 }) {
   ];
   for (let round = 0; round < 5; round++) for (const c of cycle) emit(agent, c, { text: 'ok' });
   await sleep(60);
-  ok('cycle: a repeating sequence is detected', warns.some((w) => w.includes('cycle-repeat')), warns.join(' | '));
+  ok('cycle: a repeating sequence is detected', warns.some((w) => w.includes('cycle-repeat') || w.includes('tool-cycling')), warns.join(' | '));
   ok('cycle: every individual call was unique',
     new Set(cycle.map((c) => c.name + JSON.stringify(c.arguments))).size === 4);
   ok('cycle: steers rather than restarting the turn',
     agent.steered.length > 0 && agent.cancelled.length === 0,
     `steered ${agent.steered.length}, cancelled ${agent.cancelled.length}`);
+  ok('cycle: exactly one steer for the episode (G1)',
+    agent.steered.length === 1, `steered ${agent.steered.length}`);
 }
 
 // 13. Rotating tool names in a fixed pattern are caught (tool-cycling).

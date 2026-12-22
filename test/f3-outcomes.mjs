@@ -211,23 +211,23 @@ const KEY_CAT_X = 'bash|{"command":"cat x"}';
 
   const lines = await readLog();
   const cycleRows = lines.filter((e) => e.kind === 'cycle-repeat' || e.kind === 'tool-cycling');
-  // cycle-repeat steers once per qualifying sequence: in a 4-key cycle several
-  // length-2 subsequences reach the repeat threshold, so more than one
-  // cycle-repeat row is legitimate. F3's guarantee is that every intervention
-  // is journaled with an id, a session and no loop handle.
-  ok('F3 B1: both cycle detectors journal with an id, a session and no loop handle',
-    cycleRows.length >= 2
-    && cycleRows.some((e) => e.kind === 'cycle-repeat')
-    && cycleRows.some((e) => e.kind === 'tool-cycling')
-    && cycleRows.every((e) => e.action === 'steer' && Number.isInteger(e.iv)
+  // G1: one corrective intervention per episode. The tool-cycling detector
+  // fires first (call 8); the cycle-repeat detector sees the same loop
+  // afterwards and is suppressed, so exactly one cycle row is journaled.
+  ok('F3 B1: the cycle episode journals exactly one row, with an id, a session and no loop handle',
+    cycleRows.length === 1
+    && cycleRows.every((e) => e.action === 'steer' && typeof e.iv === 'string'
       && e.session === 'agent-f3-cycle' && !('loopKey' in e)),
     JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
-  ok('F3 B1: every cycle row id is distinct',
+  ok('F3 B1: the cycle row id is distinct',
     new Set(cycleRows.map((e) => e.iv)).size === cycleRows.length,
     JSON.stringify(cycleRows));
-  ok('F3 B1: the later different call closes both slots with observed-change outcomes',
-    lines.filter((e) => e.kind === 'outcome').length === 2
-    && lines.filter((e) => e.kind === 'outcome').every((e) => e.terminal === 'observed-change' && e.resolved === true),
+  // G6: the first call after the steer is still inside the cycle with an
+  // unchanged result, so the slot closes as a recurrence, not observed
+  // progress; the later bash call then has no pending slot to close.
+  ok('G6 B1: the next in-cycle call closes the slot as a recurrence',
+    lines.filter((e) => e.kind === 'outcome').length === 1
+    && lines.filter((e) => e.kind === 'outcome').every((e) => e.terminal === 'recurrence' && e.resolved === false),
     JSON.stringify(lines.filter((e) => e.kind === 'outcome')));
 }
 
@@ -252,7 +252,7 @@ const KEY_CAT_X = 'bash|{"command":"cat x"}';
   ok('F3 B2: all three pattern stages journal exactly once',
     patRows.length === 3
     && patRows.map((e) => e.action).join(',') === 'steer-first,steer-firm,restart'
-    && patRows.every((e) => Number.isInteger(e.iv) && e.session === 'agent-f3-pattern'),
+    && patRows.every((e) => typeof e.iv === 'string' && e.session === 'agent-f3-pattern'),
     JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
   ok('F3 B2: the pattern restart is followed by a resolvable outcome (loopKey present on its row)',
     patRows.length === 3 && patRows[2].loopKey !== undefined
@@ -283,7 +283,7 @@ const KEY_CAT_X = 'bash|{"command":"cat x"}';
   ok('F3 B3: the poll notice journals exactly one row at the cap',
     lines.length === 1 && lines[0].kind === 'poll' && lines[0].action === 'notice'
     && lines[0].count === 3
-    && Number.isInteger(lines[0]?.iv) && lines[0]?.session === 'agent-f3-poll',
+    && typeof lines[0]?.iv === 'string' && lines[0]?.session === 'agent-f3-poll',
     JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
   // Recurrence after the notice: the same poll key keeps coming, still one notice.
   // The notice row is unkeyed for outcome matching (a poll's "loop" is not one
@@ -323,7 +323,7 @@ const KEY_CAT_X = 'bash|{"command":"cat x"}';
   const rows = lines.filter((e) => e.kind !== 'outcome' && !(e.kind === 'restart' && e.action === 'cancel'));
   const ivs = rows.map((e) => e.iv);
   ok('F3 B4: every intervention row has a unique opaque id',
-    new Set(ivs).size === ivs.length && ivs.every((n) => Number.isInteger(n)),
+    new Set(ivs).size === ivs.length && ivs.every((n) => typeof n === 'string'),
     JSON.stringify(ivs));
   ok('F3 B4: the ladder wrote exactly four rows and the poll one (no companion cancel row)',
     rows.length === 5 && rows.filter((e) => e.kind === 'restart').length === 0,
@@ -418,7 +418,7 @@ const KEY_CAT_X = 'bash|{"command":"cat x"}';
     JSON.stringify(outcomes));
   ok('F3 C3: the four ladder rows are journaled, the restart last, with id and session',
     rows.length === 4 && rows.at(-1) === restartRow
-    && Number.isInteger(restartRow.iv) && restartRow.session === 'agent-f3-eos',
+    && typeof restartRow.iv === 'string' && restartRow.session === 'agent-f3-eos',
     JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
 }
 

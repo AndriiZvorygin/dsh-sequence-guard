@@ -210,31 +210,29 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
     `cancels=${agent.cancelled.length} followups=${agent.followups.length}`);
   // Ladder (3 steer rows), the recurrence outcome the restart call earns for
   // steer-final, the restart row, the companion, and the restart's resolving
-  // outcome. The trailing read|grep run then earns a cycle-repeat steer on the
-  // residual cat-x sequence (pre-existing detection, now journaled) and its
-  // own observed-change outcome.
+  // outcome. G1: the trailing read|grep calls are new evidence, so the
+  // residual cat-x sequence in the window earns no further steer.
   const aFinal = lines.find((e) => e.kind === 'exact-repeat' && e.action === 'steer-final');
   ok('CURRENT 1b: the journal holds the ladder, the companion, and the resolving outcome',
-    lines[0].kind === 'exact-repeat' && lines[0].action === 'steer-first'
+    lines.length === 7
+    && lines[0].kind === 'exact-repeat' && lines[0].action === 'steer-first'
     && lines[1].action === 'steer-firm' && lines[2].action === 'steer-final'
     && lines[3].kind === 'outcome' && lines[3].terminal === 'recurrence' && lines[3].oid === aFinal.iv
     && lines[4].kind === 'exact-repeat' && lines[4].action === 'restart'
     && lines[5].kind === 'restart' && lines[5].action === 'cancel'
     && lines[6].kind === 'outcome' && lines[6].oid === erRestart.iv,
     JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
-  ok('CURRENT 1b: the residual-run cycle row is journaled and closed like any other',
-    lines[7].kind === 'cycle-repeat' && Number.isInteger(lines[7].iv)
-    && lines[8]?.kind === 'outcome' && lines[8].oid === lines[7].iv
-    && lines[8].terminal === 'observed-change',
-    JSON.stringify(lines.slice(7).map((e) => `${e.kind}:${e.action ?? ''}`)));
+  ok('G1 1b: no residual cycle steer on new evidence',
+    !lines.some((e) => e.kind === 'cycle-repeat' || e.kind === 'tool-cycling'),
+    JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
 }
 
 // 1c. Cycle-repeat and pattern interventions ARE journaled since F3: every
-// detector row carries an opaque iv and a session, and cycle rows close with
-// observed-change outcomes on the next call. The pattern ladder journals all
-// three rungs (steer-first, steer-firm, restart); with no call after the
-// restart there is nothing to close them, so no outcomes appear. CURRENT: the
-// accounting F3 adds, on top of unchanged enforcement.
+// detector row carries an opaque iv and a session. G1 gives a cycle episode
+// exactly one steer, and G6 closes a cycle row as a recurrence while the
+// cycle continues. The pattern ladder journals all three rungs
+// (steer-first, steer-firm, restart); with no call after the restart there
+// is nothing to close them, so no outcomes appear.
 {
   await resetLog();
   const agent = makeAgent('f2-c1');
@@ -251,25 +249,25 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
   ];
   for (let round = 0; round < 5; round++) for (const c of cycle) emit(agent, c, { text: 'ok' });
   await sleep(60);
-  ok('CURRENT 1c: the cycle-repeat intervention fires', warns.some((w) => w.includes('cycle-repeat')), warns.join(' | ').slice(0, 200));
-  // Surprise (CURRENT): the 4-call cycle also contains a 2-call subsequence
-  // (read→write), so BOTH cycle detectors steer once — tool-cycling and
-  // cycle-repeat — and F3 journals each detector row exactly once here.
+  // G1: one corrective intervention per episode. The 4-call cycle also
+  // contains a 2-call subsequence (read→write), but the first detector to
+  // steer claims the episode and the second is suppressed.
+  ok('G1 1c: a cycle detector fires', warns.some((w) => w.includes('cycle-repeat') || w.includes('tool-cycling')), warns.join(' | ').slice(0, 200));
   const lines = await readLog();
   const cycleRows = lines.filter((e) => e.kind === 'cycle-repeat' || e.kind === 'tool-cycling');
-  ok('CURRENT 1c: each cycle detector journals exactly one row, with id and session',
-    cycleRows.length === 2
-    && cycleRows.some((e) => e.kind === 'tool-cycling')
-    && cycleRows.some((e) => e.kind === 'cycle-repeat')
-    && cycleRows.every((e) => e.action === 'steer' && Number.isInteger(e.iv)
+  ok('G1 1c: the episode journals exactly one row, with id and session',
+    cycleRows.length === 1
+    && cycleRows.every((e) => e.action === 'steer' && typeof e.iv === 'string'
       && e.session === 'agent-f2-c1' && !('loopKey' in e)),
     JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
-  ok('CURRENT 1c: each cycle row closes with an observed-change outcome',
-    lines.filter((e) => e.kind === 'outcome').length === 2
-    && lines.filter((e) => e.kind === 'outcome').every((e) => e.terminal === 'observed-change' && e.resolved === true),
+  // G6: the next call is still inside the cycle with an unchanged result,
+  // so the outcome is a recurrence, not observed progress.
+  ok('G1/G6 1c: the cycle row closes as a recurrence while the cycle continues',
+    lines.filter((e) => e.kind === 'outcome').length === 1
+    && lines.filter((e) => e.kind === 'outcome').every((e) => e.terminal === 'recurrence' && e.resolved === false),
     JSON.stringify(lines.filter((e) => e.kind === 'outcome')));
-  ok('CURRENT 1c: both cycle detectors steer once each; no cancel',
-    agent.steered.length === 2 && agent.cancelled.length === 0,
+  ok('G1 1c: exactly one steer for the episode; no cancel',
+    agent.steered.length === 1 && agent.cancelled.length === 0,
     `steers=${agent.steered.length} cancels=${agent.cancelled.length}`);
 }
 {
@@ -292,7 +290,7 @@ const KEY_CAT_Y = 'bash|{"command":"cat y"}';
   ok('CURRENT 1c: all three pattern stages journal exactly one row each',
     lines.length === 3
     && lines.map((e) => `${e.kind}:${e.action}`).join(',') === 'pattern:steer-first,pattern:steer-firm,pattern:restart'
-    && lines.every((e) => Number.isInteger(e.iv) && e.session === 'agent-f2-c2' && e.loopKey !== undefined),
+    && lines.every((e) => typeof e.iv === 'string' && e.session === 'agent-f2-c2' && e.loopKey !== undefined),
     JSON.stringify(lines.map((e) => `${e.kind}:${e.action ?? ''}`)));
   ok('CURRENT 1c: no outcome is recorded — the session ends at the restart',
     !lines.some((e) => e.kind === 'outcome'),
