@@ -149,6 +149,7 @@ On the exact-repeat path this recommendation replaces cancellation: the current 
 - Reasoning length alone is not evidence of a loop. Length-only detection is disabled by default (`silentEnabled: false`); repetitive reasoning sentences are the default signal.
 - The built-in handoff is limited to facts available in the session log. It cannot infer the original task or the agent's private reasoning if those facts were not recorded.
 - The plugin appends machine-readable intervention/outcome events to `sequence-guard-events.jsonl` in the DSH home directory. A failure to write this optional log does not disable detection.
+- Context hygiene is advisory only: the guard steers once when a window accumulates many identical short acknowledgements, but it never edits conversation history or the inference stream. Actual pruning stays with the mounted `dsh-compaction-tool-result-pruner` and `dsh-compaction-basic` packages, which trim oversized results and preserve complete tool-call/result pairs.
 - If another loop-detection plugin is active, both plugins can observe and intervene on the same behavior.
 
 For detector details, state lifecycle, and summary inputs, see [the technical reference](docs/TECHNICAL.md).

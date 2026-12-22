@@ -157,11 +157,17 @@ const announceBody = (n, described = 'read(file_path="/workspace/project/notes.m
   // Tool-cycling fires at call 8 (four name cycles); the number-varying
   // pattern reaches its default threshold (12) at call 23. Same episode,
   // unchanged results — the pattern steer must not duplicate the cycle steer.
+  // (G5 separately advises once about the eight identical 'ok' results;
+  // that is a different concern, not a duplicate detector steer.)
   for (let i = 0; i < 24; i++) {
     emit(agent, { name: i % 2 ? 'write' : 'read', arguments: { file: `f${i}.rs` } }, { text: 'ok' });
   }
   await sleep(60);
-  ok('G1 dedup: overlapping cycle and pattern detectors steer once', agent.steered.length === 1, `steered=${agent.steered.length} warns=${warns.join(' | ').slice(0, 200)}`);
+  ok('G1 dedup: overlapping cycle and pattern detectors steer once',
+    warns.filter((w) => w.includes('tool-cycling') || w.includes('number-varying')).length === 1
+    && agent.steered.length === 2
+    && warns.some((w) => w.includes('redundant acknowledgements')),
+    `steered=${agent.steered.length} warns=${warns.join(' | ').slice(0, 200)}`);
   ok('G1 dedup: no restart for a weak pattern episode', agent.cancelled.length === 0, `cancelled=${agent.cancelled.length}`);
 }
 
