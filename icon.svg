@@ -1,6 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
-  <path d="M18 7.5a10.5 10.5 0 1 0 10.5 10.5" stroke="#4D6BFE" stroke-width="3.2" stroke-linecap="round"/>
-  <path d="M18 2.6l5.4 4.9L18 12.4z" fill="#4D6BFE"/>
-  <path d="M18 13v7.5" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
-  <circle cx="18" cy="25.4" r="2" fill="#FFFFFF"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e2c3d"/><stop offset="1" stop-color="#0c1420"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27a"/><stop offset="1" stop-color="#e8952b"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="180" fill="url(#bg)"/>
+  <path d="M512 180 L800 268 L800 520 Q800 740 512 852 Q224 740 224 520 L224 268 Z" fill="#d8e1eb"/>
+  <path d="M620 430 A120 120 0 1 0 640 560" fill="none" stroke="url(#amber)" stroke-width="56" stroke-linecap="round"/>
+  <path d="M600 350 L700 430 L580 480 Z" fill="url(#amber)"/>
 </svg>

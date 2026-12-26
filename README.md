@@ -1,3 +1,5 @@
+![dsh-sequence-guard](icon.png)
+
 # dsh-sequence-guard
 
 Sequence Guard is a DeepSeek Harness plugin that detects several kinds of stalled agent behavior: repeated tool calls, cycling call patterns, number-varying commands with unchanging results, repetitive reasoning or assistant text, and calls announced but never emitted. It steers the agent first. By default, a persistent loop cancels the current turn and queues a handoff for a fresh turn in the same session; it does not close the session.
